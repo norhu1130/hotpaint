@@ -1,0 +1,167 @@
+import { randomUUID } from "node:crypto"
+import { type App, count, expect, test } from "./app"
+
+const PAGE = "app/recipes/page.tsx"
+const named = (sample: { tag: string | null }) => sample.tag !== null
+
+/** A whole-file write, so no text hint narrows the target. */
+async function write(app: App, file: string, from: string, to: string) {
+  const call = { id: randomUUID(), file, tool: "Write" as const }
+  await app.hook({ ...call, phase: "PreToolUse" })
+  app.write(file, [from, to])
+  await app.hook({ ...call, phase: "PostToolUse" })
+  return app.playback()
+}
+
+test("E24 a border color travels on the copy and the tag says what changed", async ({ app }) => {
+  await app.open("/recipes")
+  const samples = await write(app, PAGE, "2px solid #171717", "2px solid #dc2626")
+  expect(count(samples, named)).toBe(1)
+  const colors = samples.flatMap((s) => (s.proxyBorder ? [s.proxyBorder] : []))
+  expect(colors[0]).toBe("rgb(23, 23, 23)")
+  expect(new Set(colors).size).toBeGreaterThan(3)
+  expect(samples.some((s) => s.note.startsWith("border"))).toBe(true)
+  await expect(app.page.getByText("Bordered note")).toHaveCSS(
+    "border-top-color",
+    "rgb(220, 38, 38)",
+  )
+})
+
+test("E25 a gradient cannot be rebuilt, so a line sweeps the box", async ({ app }) => {
+  await app.open("/recipes")
+  const box = (await app.page.locator("#card").boundingBox())!
+  const samples = await write(
+    app,
+    PAGE,
+    "width: 240, height: 40 }}",
+    'width: 240, height: 40, backgroundImage: "linear-gradient(#eeeeee, #999999)" }}',
+  )
+  expect(count(samples, named)).toBe(1)
+  expect(samples.every((s) => !s.proxy)).toBe(true)
+  const scans = samples.flatMap((s) => (s.scan ? [s.scan.x] : []))
+  expect(scans.length).toBeGreaterThan(5)
+  expect(Math.abs(scans[0]! - box.x)).toBeLessThan(4)
+  expect(scans.at(-1)! - scans[0]!).toBeGreaterThan(box.width * 0.6)
+  expect(samples.some((s) => s.note === "background-image")).toBe(true)
+})
+
+test("E26 an italic line is selected and crossfades from its old look", async ({ app }) => {
+  await app.open("/recipes")
+  const samples = await write(
+    app,
+    PAGE,
+    "style={{ width: 240 }}>Plain words",
+    'style={{ width: 240, fontStyle: "italic" }}>Plain words',
+  )
+  expect(count(samples, named)).toBe(1)
+  expect(samples.some((s) => s.marked === "Plain words")).toBe(true)
+  expect(samples.some((s) => s.lines === 2)).toBe(true)
+  expect(samples.some((s) => s.note === "style normal → italic")).toBe(true)
+  await expect(app.page.getByText("Plain words")).toHaveCSS("font-style", "italic")
+})
+
+test("E27 more padding is drawn as bands that grow", async ({ app }) => {
+  await app.open("/recipes")
+  const samples = await write(
+    app,
+    PAGE,
+    'padding: 8, background: "#eeeeee", width: 240',
+    'padding: 24, background: "#eeeeee", width: 240',
+  )
+  expect(count(samples, named)).toBe(1)
+  const banded = samples.filter((s) => s.bands.length > 0)
+  expect(banded[0]!.bands).toHaveLength(4)
+  const heights = banded.map((s) => s.bands[0]!.height)
+  expect(heights[0]!).toBeLessThan(12)
+  expect(Math.max(...heights)).toBeGreaterThan(22)
+  expect(samples.some((s) => s.note === "padding 8px → 24px")).toBe(true)
+})
+
+test("E28 a rotation turns the outline", async ({ app }) => {
+  await app.open("/recipes")
+  const samples = await write(
+    app,
+    PAGE,
+    'style={{ width: 120, background: "#eeeeee" }}>Turned',
+    'style={{ width: 120, background: "#eeeeee", rotate: "20deg" }}>Turned',
+  )
+  expect(count(samples, named)).toBe(1)
+  const turns = new Set(
+    samples.flatMap((s) => (s.outlineTransform?.startsWith("matrix") ? [s.outlineTransform] : [])),
+  )
+  expect(turns.size).toBeGreaterThan(3)
+  expect(samples.some((s) => s.note === "transform")).toBe(true)
+})
+
+test("E29 five items in a new layout get one pointer and five outlines", async ({ app }) => {
+  await app.open("/recipes")
+  const samples = await write(
+    app,
+    PAGE,
+    'justifyContent: "flex-start"',
+    'justifyContent: "flex-end"',
+  )
+  expect(count(samples, named)).toBe(1)
+  expect(Math.max(...samples.map((s) => s.ghosts))).toBe(5)
+  expect(Math.max(...samples.map((s) => s.pointers))).toBe(1)
+  expect(samples.every((s) => !s.proxy)).toBe(true)
+  expect(samples.some((s) => s.note === "layout")).toBe(true)
+})
+
+test("E30 a new paragraph appears with an outline around it", async ({ app }) => {
+  await app.open("/recipes")
+  const samples = await write(app, PAGE, "{/* slot */}", "<p>Brand new line</p>")
+  expect(count(samples, named)).toBe(1)
+  const box = (await app.page.getByText("Brand new line").boundingBox())!
+  const outline = samples.findLast((s) => s.outline)!.outline!
+  expect(Math.abs(outline.y - (box.y - 3))).toBeLessThan(1)
+  expect(samples.some((s) => s.note === "added")).toBe(true)
+})
+
+test("E31 a removed paragraph leaves a dashed outline and no pointer", async ({ app }) => {
+  await app.open("/recipes")
+  const box = (await app.page.locator("p", { has: app.page.locator("mark") }).boundingBox())!
+  const call = { id: randomUUID(), file: PAGE, tool: "Write" as const }
+  await app.hook({ ...call, phase: "PreToolUse" })
+  app.write(PAGE, [/<p>\s*<mark>Marked words<\/mark>\s*<\/p>/.exec(app.read(PAGE))![0], ""])
+  await app.hook({ ...call, phase: "PostToolUse" })
+  const samples = await app.playback()
+  expect(count(samples, named)).toBe(1)
+  expect(samples.some((s) => s.dashed)).toBe(true)
+  expect(samples.every((s) => !s.pointer)).toBe(true)
+  const outline = samples.find((s) => s.dashed)!.outline!
+  expect(Math.abs(outline.y - (box.y - 3))).toBeLessThan(1)
+  expect(samples.some((s) => s.note === "removed")).toBe(true)
+})
+
+test("E32 a new page background gets a frame and never a fill", async ({ app }) => {
+  await app.open("/recipes")
+  const samples = await write(
+    app,
+    "app/layout.tsx",
+    "<body>",
+    '<body style={{ background: "#fef3c7" }}>',
+  )
+  expect(samples.some((s) => s.frame)).toBe(true)
+  expect(samples.every((s) => !s.pointer && !s.proxy)).toBe(true)
+  expect(count(samples, named)).toBe(1)
+})
+
+test("E33 text in a mark element is typed like any other text", async ({ app }) => {
+  await app.open("/recipes")
+  await app.edit(PAGE, "Marked words", "Marked phrase")
+  const samples = await app.playback()
+  expect(count(samples, named)).toBe(1)
+  expect(samples.some((s) => s.marked === "Marked words")).toBe(true)
+  await expect(app.page.locator("mark")).toHaveText("Marked phrase")
+})
+
+test("E34 a change inside an svg sweeps the whole drawing", async ({ app }) => {
+  await app.open("/recipes")
+  const box = (await app.page.locator("#icon").boundingBox())!
+  const samples = await write(app, PAGE, 'r="10"', 'r="18"')
+  expect(count(samples, named)).toBe(1)
+  const scan = samples.find((s) => s.scan)!.scan!
+  expect(Math.abs(scan.y - box.y)).toBeLessThan(1)
+  expect(Math.abs(scan.height - box.height)).toBeLessThan(1)
+})

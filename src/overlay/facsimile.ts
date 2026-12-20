@@ -1,7 +1,7 @@
 import type { Rect } from "../runtime/types"
 import { place } from "./root"
 
-const TEXT_STYLES = [
+export const TEXT_STYLES = [
   "fontFamily",
   "fontSize",
   "fontWeight",
@@ -42,6 +42,10 @@ const BOX_STYLES = [
   "borderBottomRightRadius",
   "borderBottomLeftRadius",
   "boxShadow",
+  "outlineColor",
+  "outlineStyle",
+  "outlineWidth",
+  "outlineOffset",
 ] as const
 
 export function isOpaque(color: string): boolean {
@@ -132,12 +136,20 @@ export function measureText(element: Element): TextMetrics | null {
   }
 }
 
-/** An inert line of text that lands on the same pixels as the original. */
-export function textLine(element: Element, metrics: TextMetrics, origin: { x: number; y: number }) {
+/**
+ * An inert line of text that lands on the same pixels as the original. `old` replaces
+ * single styles with measured earlier values.
+ */
+export function textLine(
+  element: Element,
+  metrics: TextMetrics,
+  origin: { x: number; y: number },
+  old: Partial<Record<(typeof TEXT_STYLES)[number], string>> = {},
+) {
   const line = document.createElement("div")
   line.className = "line"
   const computed = getComputedStyle(element)
-  for (const name of TEXT_STYLES) line.style[name] = computed[name]
+  for (const name of TEXT_STYLES) line.style[name] = old[name] || computed[name]
   line.style.textAlign = metrics.align
   line.style.lineHeight = `${metrics.glyphs.height}px`
   place(line, {
@@ -151,7 +163,10 @@ export function textLine(element: Element, metrics: TextMetrics, origin: { x: nu
 /** An inert copy of a simple box such as a button. Never clones nodes, ids or handlers. */
 export function boxFacsimile(element: Element, text: string): HTMLElement | null {
   const metrics = measureText(element)
-  if (!metrics) return null
+  // A box without any content can be copied as well. One with children cannot.
+  const empty = element.childElementCount === 0 && !element.textContent?.trim()
+  if (!metrics && !(empty && element instanceof HTMLElement && !element.matches("img,hr")))
+    return null
   const computed = getComputedStyle(element)
   if (computed.backgroundImage !== "none") return null
   const box = element.getBoundingClientRect()
@@ -159,6 +174,7 @@ export function boxFacsimile(element: Element, text: string): HTMLElement | null
   proxy.className = "proxy"
   for (const name of BOX_STYLES) proxy.style[name] = computed[name]
   place(proxy, box)
+  if (!metrics) return proxy
   // Absolute children are positioned from the padding edge, inside the border.
   const line = textLine(element, metrics, {
     x: box.x + (Number.parseFloat(computed.borderLeftWidth) || 0),

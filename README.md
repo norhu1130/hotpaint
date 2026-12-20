@@ -2,7 +2,7 @@
 
 **Watch your AI design in real time.**
 
-Hotpaint shows where Claude Code changes your running Next.js app. When Claude edits a heading, an orange cursor selects it and reveals the new text. When a button moves, the cursor carries it from its old position to the new one. When one edit changes several places, each place gets its own cursor at the same time. Your app stays fully interactive.
+Hotpaint shows where Claude Code changes your running Next.js app. When Claude edits a heading, an orange cursor selects it and reveals the new text. When a button moves, the cursor carries it from its old position to the new one. Colors, borders, spacing, fonts, rotation, new layouts and added or removed elements each get a cue of their own, and a small note next to the name says what changed. When one edit changes several places, each place gets its own cursor at the same time. Your app stays fully interactive.
 
 The cursor is a visualization of changes that already happened. It is not a recording of input, and it does not show what Claude is thinking.
 
@@ -87,7 +87,10 @@ Known limits:
 - Edits made by a shell command are missed when the command does not name the file, or keeps running for more than about a second after the edit.
 - One edit can be shown in up to six places. Larger ones get a plain outline on a few of them.
 - A number that changed by itself in the last three seconds is treated as a counter and skipped.
-- Added and removed elements are not animated.
+- Added and removed elements get an outline only while an edit of Claude is being shown.
+- A box without text is followed only when it has a background, border or shadow. A layout or gap change on a plain wrapper is shown through its children, and only when four or more of them moved.
+- Gradients, filters, masks and similar paint cannot be redrawn in their old state. They get a line that sweeps across the element, which can also happen when the element looks the same as before.
+- `picture`, `ruby` and the `html` element are not followed. Everything inside an `svg` counts as one drawing.
 - If Claude makes a change while you are clicking, typing or scrolling, it may be skipped.
 - A change the page makes by itself within about 3.5 seconds of a Claude edit, such as data that finishes loading, can be shown with Claude's name.
 
@@ -111,4 +114,4 @@ npm run test:e2e
 
 The browser tests pack the real tarball, install it into disposable copies of `playground/next-app`, and edit source files on disk. Set `HOTPAINT_BROWSER=chrome` to use installed Chrome. Their Claude events are synthetic; `node scripts/live-check.mjs` is the check with a real Claude Code session.
 
-Specifications live in `docs/`. Start with `docs/PROGRESS.md` for results and open items, and `docs/TASKS.md` for the task ledger.
+Specifications live in `docs/`. Start with `docs/PROGRESS.md` for results and open items, and `docs/TASKS.md` for the task ledger. `docs/COVERAGE.md` lists which HTML elements and CSS properties are noticed; regenerate it with `node scripts/coverage.mjs`.

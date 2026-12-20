@@ -169,13 +169,17 @@ export class Observer {
         if (target.closest("head")) {
           // Stylesheet swaps are how CSS edits arrive. Titles and scripts are irrelevant.
           if (!nodes.some((node) => node instanceof Element && node.matches("link,style"))) continue
+          // New styles can give a plain box a background, which makes it a target.
+          this.structureChanged = true
         } else {
           if (isExcluded(target)) continue
           this.structureChanged = true
         }
       } else if (target.closest("head")) {
         if (!target.matches("link,style")) continue
+        this.structureChanged = true
       } else if (isExcluded(target)) continue
+      else if (record.type === "attributes") this.structureChanged = true
       relevant = true
     }
     if (!relevant) return
@@ -315,7 +319,10 @@ export class Observer {
     for (const revision of this.ring) {
       const noisy = new Set([...tickers, ...revision.counters])
       if (!this.connected && this.correlator.operations.length === 0) {
-        const changes = revision.changes.filter((change) => !noisy.has(change.uid))
+        // Without an operation, content that comes and goes is the app at work.
+        const changes = revision.changes.filter(
+          (change) => !noisy.has(change.uid) && !comesOrGoes(change),
+        )
         revision.changes = []
         this.player.play({ changes: changes.slice(0, 3), label: null, brief: true })
         continue
@@ -364,6 +371,9 @@ export class Observer {
     )
   }
 }
+
+const comesOrGoes = (change: TargetChange) =>
+  change.actions.every((action) => action.kind === "appear" || action.kind === "leave")
 
 const isForeign = (node: Node) =>
   node instanceof Element &&

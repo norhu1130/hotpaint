@@ -1,4 +1,4 @@
-import type { Frame, Snapshot } from "../../src/runtime/types"
+import { STYLE_NAMES, type Frame, type Snapshot } from "../../src/runtime/types"
 
 export function snap(uid: string, over: Partial<Snapshot> = {}): Snapshot {
   return {
@@ -12,6 +12,7 @@ export function snap(uid: string, over: Partial<Snapshot> = {}): Snapshot {
     scroll: { x: 0, y: 0 },
     pinned: false,
     styles: {
+      ...(Object.fromEntries(STYLE_NAMES.map((name) => [name, ""])) as Snapshot["styles"]),
       color: "rgb(0, 0, 0)",
       backgroundColor: "rgb(255, 255, 255)",
       fontWeight: "400",

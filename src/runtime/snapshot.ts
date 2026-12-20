@@ -1,22 +1,45 @@
 import { normalizeText } from "../shared/protocol"
-import { STYLE_NAMES, type Frame, type Rect, type Snapshot, type StyleName } from "./types"
+import {
+  JOIN,
+  MORPH_NAMES,
+  PAGE_UID,
+  RESTYLE_NAMES,
+  SPACING_NAMES,
+  STANDBACK_PROPERTIES,
+  SWEEP_PROPERTIES,
+  SWEEP_TEXT_PROPERTIES,
+  type Frame,
+  type Rect,
+  type Snapshot,
+  type StyleName,
+} from "./types"
 
 export const MAX_TARGETS = 200
 const MAX_CANDIDATES = 2000
 
-const SEMANTIC =
-  "h1,h2,h3,h4,h5,h6,p,a,button,[role=button],img,section,article,main,nav,header,footer,aside,form,ul,ol"
+export const SEMANTIC =
+  "h1,h2,h3,h4,h5,h6,p,a,button,[role=button],section,article,main,nav,header,footer,aside,form,ul,ol"
+/** Shown as a box. Their content is never copied. */
+export const MEDIA = "img,video,audio,canvas,iframe,embed,object,svg"
 /** Tracked only when they own text directly. */
-const TEXTUAL = "span,div,li,label,blockquote,figcaption,td,th,dt,dd,strong,em,small,code"
-const CANDIDATE = `${SEMANTIC},${TEXTUAL}`
+export const TEXTUAL =
+  "span,div,li,label,blockquote,figcaption,td,th,dt,dd,strong,em,small,code,b,i,u,s,mark,q,cite,abbr,dfn,kbd,samp,var,sub,sup,time,data,ins,del,pre,summary,legend,caption,address,bdi,bdo,rt,font"
+/** Tracked without text when they paint a background, border or shadow of their own. */
+export const BOX =
+  "div,dl,menu,figure,fieldset,details,dialog,hgroup,search,table,thead,tbody,tfoot,tr,center,dir,hr,li,td,th"
+const CANDIDATE = `${SEMANTIC},${MEDIA},${TEXTUAL},${BOX}`
 
 /** Editable fields, live regions and framework or Hotpaint UI are never read. */
-const EXCLUDED = [
+export const EXCLUDED = [
   "input",
   "textarea",
   "select",
   "option",
   "output",
+  "optgroup",
+  "datalist",
+  "meter",
+  "progress",
   "[contenteditable]:not([contenteditable=false])",
   "[aria-live]:not([aria-live=off])",
   "[role=status]",
@@ -30,7 +53,7 @@ const EXCLUDED = [
   "style",
   "head",
   "noscript",
-  "svg",
+  "svg *",
   "nextjs-portal",
   "next-route-announcer",
   "hotpaint-overlay",
@@ -45,8 +68,56 @@ export function ownText(element: Element): string {
   return normalizeText(text)
 }
 
+/** A background, border or shadow of its own. */
+function hasPaint(element: Element): boolean {
+  const style = getComputedStyle(element)
+  return (
+    style.backgroundImage !== "none" ||
+    style.boxShadow !== "none" ||
+    !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(style.backgroundColor) ||
+    (style.borderStyle !== "none" && /[1-9]/.test(style.borderWidth))
+  )
+}
+
 const isCandidate = (element: Element) =>
-  element.matches(SEMANTIC) || (element.matches(TEXTUAL) && ownText(element) !== "")
+  element.matches(`${SEMANTIC},${MEDIA}`) ||
+  (element.matches(TEXTUAL) && ownText(element) !== "") ||
+  (element.matches(BOX) && hasPaint(element))
+
+/** What a media element shows. A hash stands in for drawn content, which is never kept. */
+function sourceOf(element: Element): string {
+  if (element instanceof HTMLImageElement) return element.currentSrc || element.src
+  if (element instanceof HTMLVideoElement) return `${element.currentSrc}${JOIN}${element.poster}`
+  if (element instanceof SVGElement) {
+    const markup = element.innerHTML
+    let hash = markup.length
+    for (let i = 0; i < Math.min(markup.length, 4000); i++)
+      hash = (hash * 31 + markup.charCodeAt(i)) | 0
+    return String(hash)
+  }
+  return element.getAttribute("src") ?? element.getAttribute("data") ?? ""
+}
+
+function readStyles(element: Element, computed: CSSStyleDeclaration): Record<StyleName, string> {
+  const styles = {} as Record<StyleName, string>
+  for (const name of MORPH_NAMES) styles[name] = computed[name]
+  // Unpainted borders and outlines still carry a color, which follows the text color.
+  if (computed.borderStyle === "none" || !/[1-9]/.test(computed.borderWidth))
+    styles.borderColor = ""
+  if (computed.outlineStyle === "none") styles.outline = "none"
+  for (const name of RESTYLE_NAMES) styles[name] = computed[name]
+  for (const name of SPACING_NAMES) styles[name] = computed[name]
+  const join = (names: readonly string[]) =>
+    names.map((name) => computed.getPropertyValue(name)).join(JOIN)
+  styles.transform = join(["translate", "rotate", "scale", "transform"])
+  styles.sweep = join(SWEEP_PROPERTIES)
+  // The fill follows the text color unless it is set, and then it is a change of its own.
+  const fill = computed.getPropertyValue("-webkit-text-fill-color")
+  styles.sweepText = join(SWEEP_TEXT_PROPERTIES) + JOIN + (fill === computed.color ? "" : fill)
+  styles.standback = join(STANDBACK_PROPERTIES)
+  styles.source = element.matches(MEDIA) ? sourceOf(element) : ""
+  return styles
+}
 
 /**
  * Owns node identity and the viewport set. Live nodes stay in here; snapshots
@@ -93,6 +164,7 @@ export class Registry {
   }
 
   node(uid: string): Element | undefined {
+    if (uid === PAGE_UID) return document.body
     const element = this.nodes.get(uid)?.deref()
     return element?.isConnected ? element : undefined
   }
@@ -100,17 +172,54 @@ export class Registry {
   /** Reads only. No writes happen while capturing. */
   capture(revision: number): Frame {
     const frame: Frame = new Map()
+    const outside = new Set<string>()
+    const animating = new Set<string>()
     const scroll = { x: window.scrollX, y: window.scrollY }
     const animated = animatedElements()
     for (const element of this.candidates) {
-      if (frame.size >= MAX_TARGETS) break
+      if (!element.isConnected) continue
+      if (frame.size >= MAX_TARGETS) {
+        outside.add(this.uid(element))
+        continue
+      }
+      if (isWithin(element, animated)) {
+        animating.add(this.uid(element))
+        continue
+      }
       // Unknown means the observer has not reported yet. Measure those directly.
-      if (this.onScreen.get(element) === false || !element.isConnected) continue
-      if (isWithin(element, animated)) continue
+      if (this.onScreen.get(element) === false) {
+        // Not intersecting is either off screen or not rendered at all.
+        if (element.getClientRects().length > 0) outside.add(this.uid(element))
+        continue
+      }
       const snapshot = this.read(element, revision, scroll)
       if (snapshot.visible) frame.set(snapshot.uid, snapshot)
+      else if (isShown(element, snapshot)) outside.add(snapshot.uid)
     }
+    frame.outside = outside
+    frame.animating = animating
+    frame.page = this.readPage(revision, scroll)
     return frame
+  }
+
+  /** `body` stands for the page. Only its styles are compared. */
+  private readPage(revision: number, scroll: { x: number; y: number }): Snapshot {
+    const body = document.body
+    return {
+      uid: PAGE_UID,
+      tag: "body",
+      parentKey: "",
+      neighbors: "|",
+      slot: 0,
+      text: "",
+      rect: { ...scroll, width: window.innerWidth, height: window.innerHeight },
+      scroll,
+      pinned: true,
+      styles: readStyles(body, getComputedStyle(body)),
+      interaction: "",
+      visible: true,
+      revision,
+    }
   }
 
   private uid(element: Element): string {
@@ -126,8 +235,7 @@ export class Registry {
   private read(element: Element, revision: number, scroll: { x: number; y: number }): Snapshot {
     const box = element.getBoundingClientRect()
     const computed = getComputedStyle(element)
-    const styles = {} as Record<StyleName, string>
-    for (const name of STYLE_NAMES) styles[name] = computed[name]
+    const styles = readStyles(element, computed)
     const onScreen =
       box.width > 0 &&
       box.height > 0 &&
@@ -163,6 +271,17 @@ export class Registry {
     this.onScreen.clear()
     this.nodes.clear()
   }
+}
+
+/** Rendered and not hidden, so it is merely outside the viewport. */
+function isShown(element: Element, snapshot: Snapshot): boolean {
+  const computed = getComputedStyle(element)
+  return (
+    snapshot.rect.width > 0 &&
+    snapshot.rect.height > 0 &&
+    computed.visibility === "visible" &&
+    computed.opacity !== "0"
+  )
 }
 
 /** Elements with a running page animation or transition. Their geometry is not a settled value. */

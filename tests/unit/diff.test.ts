@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest"
 import { diffFrames, foldChange, onlyDigitsDiffer } from "../../src/runtime/diff"
-import type { Snapshot } from "../../src/runtime/types"
+import type { Frame, Snapshot } from "../../src/runtime/types"
 import { frame, rect, snap } from "./frames"
 
 const styles = (over: Partial<Snapshot["styles"]>) => ({ ...snap("").styles, ...over })
@@ -87,7 +87,7 @@ describe("cascades", () => {
       added,
       ...[h1, p, cta].map((item) => ({ ...item, rect: { ...item.rect, y: item.rect.y + 24 } })),
     ]
-    expect(summary([h1, p, cta], after)).toEqual([])
+    expect(summary([h1, p, cta], after)).toEqual([["new", "appear"]])
   })
   test("an inherited color belongs to the outermost element", () => {
     const red = styles({ color: "rgb(255, 0, 0)" })
@@ -154,4 +154,97 @@ test("folding keeps the earliest before and the latest after", () => {
   ])
   const [back] = diffFrames(frame({ ...h1, text: "B" }), frame(h1))
   expect(foldChange(first!, back!)).toBeNull()
+})
+
+describe("recipes", () => {
+  const kinds = (before: Snapshot[], after: Snapshot[], extra: Partial<Frame>[] = []) => {
+    const [a, b] = [frame(...before), frame(...after)]
+    Object.assign(a, extra[0])
+    Object.assign(b, extra[1])
+    return diffFrames(a, b).map((change) => [
+      change.uid,
+      ...change.actions.map((action) => (action.kind === "style" ? action.property : action.kind)),
+    ])
+  }
+  const box = snap("box", { tag: "div", parentKey: "main:0" })
+
+  test("every corner of a radius counts, small differences do not", () => {
+    const from = { ...box, styles: styles({ borderRadius: "4px" }) }
+    expect(kinds([from], [{ ...box, styles: styles({ borderRadius: "4px 4px 12px" }) }])).toEqual([
+      ["box", "borderRadius"],
+    ])
+    expect(kinds([from], [{ ...box, styles: styles({ borderRadius: "5px" }) }])).toEqual([])
+  })
+  test("a border that only follows the text color is not a second change", () => {
+    const from = styles({ color: "rgb(0, 0, 0)", borderColor: "rgb(0, 0, 0)" })
+    const to = styles({ color: "rgb(255, 0, 0)", borderColor: "rgb(255, 0, 0)" })
+    expect(kinds([{ ...box, styles: from }], [{ ...box, styles: to }])).toEqual([["box", "color"]])
+    const own = styles({ color: "rgb(255, 0, 0)", borderColor: "rgb(0, 0, 255)" })
+    expect(kinds([{ ...box, styles: from }], [{ ...box, styles: own }])).toEqual([
+      ["box", "color", "borderColor"],
+    ])
+  })
+  test("padding is one change and what is inside does not move on its own", () => {
+    const inner = snap("inner", { tag: "p", ancestor: "box", text: "Hi", rect: rect(8, 8, 84, 24) })
+    expect(
+      kinds(
+        [{ ...box, styles: styles({ padding: "8px" }) }, inner],
+        [
+          { ...box, rect: rect(0, 0, 132, 72), styles: styles({ padding: "24px" }) },
+          { ...inner, rect: rect(24, 24, 84, 24) },
+        ],
+      ),
+    ).toEqual([["box", "padding", "resize"]])
+  })
+  test("four items moved inside one container are one new layout", () => {
+    const items = [0, 1, 2, 3].map((i) =>
+      snap(`li${i}`, {
+        tag: "li",
+        parentKey: "main:0>ul:0",
+        text: `${i}`,
+        rect: rect(i * 50, 0, 40),
+      }),
+    )
+    const moved = items.map((item) => ({ ...item, rect: rect(item.rect.x + 300, 0, 40) }))
+    const result = diffFrames(frame(...items), frame(...moved))
+    expect(result).toHaveLength(1)
+    const [action] = result[0]!.actions
+    expect(action).toMatchObject({ kind: "reflow" })
+    expect(action?.kind === "reflow" && action.items).toHaveLength(4)
+    // Three stay separate moves, as before.
+    expect(kinds(items.slice(0, 3), moved.slice(0, 3))).toEqual([
+      ["li0", "move"],
+      ["li1", "move"],
+      ["li2", "move"],
+    ])
+  })
+  test("coming and going, but not scrolling, remounting or animating", () => {
+    const fresh = snap("fresh", { tag: "p", text: "New", parentKey: "main:0" })
+    expect(kinds([box], [box, fresh])).toEqual([["fresh", "appear"]])
+    expect(kinds([box, fresh], [box])).toEqual([["fresh", "leave"]])
+    expect(kinds([box], [box, fresh], [{ outside: new Set(["fresh"]) }])).toEqual([])
+    expect(kinds([box, fresh], [box], [{}, { outside: new Set(["fresh"]) }])).toEqual([])
+    // Two look-alikes remounted elsewhere cannot be told apart, so nothing came or went.
+    const pair = (ids: string[], x: number) =>
+      ids.map((uid, i) => ({ ...fresh, uid, rect: rect(x + i * 120, 0) }))
+    expect(kinds([box, ...pair(["a", "b"], 0)], [box, ...pair(["c", "d"], 300)])).toEqual([])
+    expect(kinds([box, fresh], [box], [{}, { animating: new Set(["fresh"]) }])).toEqual([
+      ["fresh", "standback"],
+    ])
+  })
+  test("only the outermost of nested new elements is reported", () => {
+    const card = snap("card", { tag: "section", parentKey: "main:0", rect: rect(0, 100, 400, 200) })
+    const title = snap("title", { tag: "h2", ancestor: "card", text: "Hi", rect: rect(0, 100) })
+    expect(kinds([box], [box, card, title])).toEqual([["card", "appear"]])
+  })
+  test("a page color is one change on the page", () => {
+    const page = (color: string) => ({
+      page: snap("page", { tag: "body", styles: styles({ color }) }),
+    })
+    const p = snap("p", { tag: "p", text: "Hi", parentKey: "main:0" })
+    const red = "rgb(255, 0, 0)"
+    expect(
+      kinds([p], [{ ...p, styles: styles({ color: red }) }], [page("rgb(0, 0, 0)"), page(red)]),
+    ).toEqual([["page", "color"]])
+  })
 })

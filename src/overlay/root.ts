@@ -24,6 +24,15 @@ const CSS = `
 .rest { visibility: hidden; }
 .selection { position: absolute; border: 1.5px solid #2563EB; border-radius: 2px; display: none; }
 .selection[data-fill] { background: rgba(37, 99, 235, .12); }
+.selection[data-dashed] { border-style: dashed; }
+.band { position: absolute; background: rgba(37, 99, 235, .24); }
+.ghost { position: absolute; border: 1px solid #2563EB; border-radius: 2px; }
+.scan { position: absolute; width: 2px; background: #2563EB; }
+.trail { position: absolute; background: rgba(37, 99, 235, .12); }
+.frame { position: absolute; inset: 0; border: 2px solid #2563EB; }
+.note { margin-left: 6px; font-weight: 500; }
+.swatch { display: inline-block; width: 8px; height: 8px; margin: 0 2px; border-radius: 50%;
+  border: 1px solid rgba(23, 23, 23, .3); vertical-align: -1px; }
 .handle { position: absolute; width: 5px; height: 5px; background: #fff; border: 1px solid #2563EB; }
 .handle:nth-child(1) { left: -3px; top: -3px; }
 .handle:nth-child(2) { right: -3px; top: -3px; }
@@ -47,6 +56,8 @@ const CSS = `
 /** Everything drawn for one target. Targets of the same edit each get their own. */
 export class Stage {
   readonly proxies = document.createElement("div")
+  /** Bands, ghost outlines and scan lines. Drawn with the selection, above the proxies. */
+  readonly guides = document.createElement("div")
   readonly selection: Selection
   readonly cursor: Cursor
   private parts: HTMLElement[]
@@ -55,7 +66,7 @@ export class Stage {
     layers: { proxies: HTMLElement; selections: HTMLElement; pointers: HTMLElement },
     named: boolean,
   ) {
-    const outline = document.createElement("div")
+    const outline = this.guides
     const pointer = document.createElement("div")
     this.parts = [this.proxies, outline, pointer]
     for (const part of this.parts) part.className = "layer"

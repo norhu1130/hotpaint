@@ -1,4 +1,11 @@
-import { measureText, maskFor, surfaceOf, textLine, type TextMetrics } from "./facsimile"
+import {
+  measureText,
+  maskFor,
+  surfaceOf,
+  textLine,
+  type TEXT_STYLES,
+  type TextMetrics,
+} from "./facsimile"
 import type { Stage } from "./root"
 import type { Clock } from "./timing"
 
@@ -35,20 +42,24 @@ function canSpill(target: Element, text: string, { content, align }: TextMetrics
   })
 }
 
-function cover(target: Element, text: string) {
+export function cover(
+  target: Element,
+  text: string,
+  old: Partial<Record<(typeof TEXT_STYLES)[number], string>> = {},
+) {
   const metrics = measureText(target)
   const surface = metrics && surfaceOf(target, true)
   if (!metrics || !surface) return null
   const { content } = metrics
   const origin = { x: content.x - 1, y: content.y - 1 }
   const mask = maskFor({ ...origin, width: content.width + 2, height: content.height + 2 }, surface)
-  const line = textLine(target, metrics, origin)
-  const old = document.createElement("span")
-  old.textContent = text
-  line.append(old)
+  const line = textLine(target, metrics, origin, old)
+  const span = document.createElement("span")
+  span.textContent = text
+  line.append(span)
   mask.append(line)
   if (canSpill(target, text, metrics)) mask.style.overflow = "visible"
-  return { mask, line, old, origin, metrics }
+  return { mask, line, old: span, origin, metrics }
 }
 
 const canSplit = (units: string[] | null): units is string[] =>

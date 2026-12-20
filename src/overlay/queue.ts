@@ -2,7 +2,19 @@ import { normalizeText } from "../shared/protocol"
 import { foldChange } from "../runtime/diff"
 import { ownText, toViewport } from "../runtime/snapshot"
 import type { TargetChange } from "../runtime/types"
+import { noteOf, recipeOf } from "./describe"
 import { MOVE_DURATION, playMove } from "./move"
+import {
+  playAppear,
+  playLeave,
+  playPage,
+  playReflow,
+  playResize,
+  playRestyle,
+  playSpacing,
+  playSweep,
+  playTransform,
+} from "./recipes"
 import type { Overlay, Stage } from "./root"
 import { playStyle, STYLE_DURATION } from "./style"
 import { Clock } from "./timing"
@@ -12,6 +24,7 @@ import { holdText, playText, textDuration } from "./typing"
 const BUDGET = 2000
 const MIN_SPEED = 0.6
 const HIGHLIGHT_DURATION = 700
+const RESTYLE_DURATION = 900
 
 export type Group = {
   changes: TargetChange[]
@@ -34,9 +47,11 @@ type Running = { item: Item; controller: AbortController; endsAt: number }
 
 function durationOf({ change, label, brief }: Item): number {
   if (brief || !label) return HIGHLIGHT_DURATION
-  const kinds = new Set(change.actions.map((action) => action.kind))
-  if (kinds.has("text")) return textDuration(change.after.text)
-  return kinds.has("move") ? MOVE_DURATION : STYLE_DURATION
+  const recipe = recipeOf(change)
+  if (recipe === "text") return textDuration(change.after.text)
+  if (recipe === "move") return MOVE_DURATION
+  if (recipe === "restyle") return RESTYLE_DURATION
+  return recipe === "leave" || recipe === "standback" ? HIGHLIGHT_DURATION : STYLE_DURATION
 }
 
 /**
@@ -121,7 +136,8 @@ export class Player {
       const { batch } = this.pending[0]!
       const items = this.pending.filter((item) => item.batch === batch)
       this.pending = this.pending.filter((item) => item.batch !== batch)
-      const first = items.find((item) => this.resolve(item.change.uid))
+      // A removed element cannot be resolved, yet it may be the only thing to name.
+      const first = items.find((item) => this.resolve(item.change.uid)) ?? items[0]
       const cues = items.map((item) => this.perform(item, item === first))
       // Every cue has drawn its own cover by now, so the holds can go without a flash.
       this.syncHolds()
@@ -136,6 +152,7 @@ export class Player {
     const running: Running = { item, controller, endsAt }
     this.running.push(running)
     const stage = this.overlay.stage(named && item.label !== null)
+    stage.cursor.note(noteOf(item.change, recipeOf(item.change)))
     // Removing on abort keeps cancellation synchronous.
     controller.signal.addEventListener("abort", () => stage.remove(), { once: true })
     try {
@@ -150,13 +167,24 @@ export class Player {
   }
 
   private async present({ change, label, brief }: Item, stage: Stage, clock: Clock) {
+    const recipe = recipeOf(change)
+    const still = brief || !label || this.reduced.matches
+    // These two have no element to measure: one is gone, the other is the whole page.
+    if (recipe === "leave") {
+      const leave = change.actions.find((action) => action.kind === "leave")
+      if (leave?.kind === "leave") await playLeave(stage, toViewport(leave.rect), clock, still)
+      return
+    }
+    if (recipe === "page") return playPage(stage, clock)
+
     const target = this.resolve(change.uid)
     if (!target || ownText(target) !== normalizeText(change.after.text)) return
     const box = target.getBoundingClientRect()
     const expected = toViewport(change.after.rect)
     const drifted = Math.abs(box.x - expected.x) > 2 || Math.abs(box.y - expected.y) > 2
 
-    if (brief || !label || drifted || this.reduced.matches) {
+    // The page's own animation is the cue. Hotpaint only says where it is.
+    if (still || drifted || recipe === "standback") {
       stage.selection.show(box)
       if (label) stage.cursor.label(box.x, box.y)
       await clock.wait(HIGHLIGHT_DURATION - 150)
@@ -164,10 +192,16 @@ export class Player {
       return
     }
     const text = change.actions.find((action) => action.kind === "text")
-    if (text?.kind === "text") await playText(stage, target, text.before, text.after, clock)
-    else if (change.actions.some((action) => action.kind === "move"))
-      await playMove(stage, target, change, clock)
-    else await playStyle(stage, target, change, clock)
+    if (text?.kind === "text") return playText(stage, target, text.before, text.after, clock)
+    if (recipe === "appear") return playAppear(stage, target, clock)
+    if (recipe === "reflow") return playReflow(stage, target, change, clock)
+    if (recipe === "transform") return playTransform(stage, target, change, clock)
+    if (recipe === "spacing") return playSpacing(stage, target, change, clock)
+    if (recipe === "move") return playMove(stage, target, change, clock)
+    if (recipe === "restyle") return playRestyle(stage, target, change, clock)
+    if (recipe === "resize") return playResize(stage, change, clock)
+    if (recipe === "sweep") return playSweep(stage, target, clock)
+    return playStyle(stage, target, change, clock)
   }
 
   /** Tentative outline before the edit is confirmed. Never shows the pointer. */

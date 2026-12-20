@@ -22,6 +22,16 @@ export type Sample = {
   allMarked: string[]
   pointers: number
   tags: number
+  /** Text after the name in the tag. */
+  note: string
+  bands: Box[]
+  ghosts: number
+  scan: Box | null
+  frame: boolean
+  dashed: boolean
+  outlineTransform: string | null
+  lines: number
+  proxyBorder: string | null
 }
 type Phase = "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
 export type Payload = {
@@ -68,6 +78,18 @@ function record() {
       ),
       pointers: [...(root?.querySelectorAll(".pointer") ?? [])].filter(boxOf).length,
       tags: [...(root?.querySelectorAll(".tag") ?? [])].filter(boxOf).length,
+      note: boxOf(tag) ? (root?.querySelector(".note")?.textContent ?? "") : "",
+      bands: [...(root?.querySelectorAll(".band") ?? [])].flatMap((node) => boxOf(node) ?? []),
+      ghosts: root?.querySelectorAll(".ghost").length ?? 0,
+      scan: boxOf(root?.querySelector(".scan")),
+      frame: Boolean(root?.querySelector(".frame")),
+      dashed: Boolean([...(root?.querySelectorAll(".selection[data-dashed]") ?? [])].find(boxOf)),
+      outlineTransform: (() => {
+        const outline = [...(root?.querySelectorAll(".selection") ?? [])].find(boxOf)
+        return outline ? getComputedStyle(outline).transform : null
+      })(),
+      lines: root?.querySelectorAll(".line").length ?? 0,
+      proxyBorder: proxy ? getComputedStyle(proxy).borderTopColor : null,
     })
     requestAnimationFrame(read)
   }
@@ -108,6 +130,10 @@ export class App {
       text = text.replace(from, to)
     }
     writeFileSync(path, text)
+  }
+
+  read(file: string) {
+    return readFileSync(join(this.dir, file), "utf8")
   }
 
   restore() {
@@ -202,7 +228,7 @@ export const test = base.extend<{ app: App }, { consumer: { dir: string; server:
       copyApp(TEMPLATE, dir)
       const server = await hotpaintDev(dir)
       // Compile the routes up front so that no scenario measures a cold build.
-      for (const path of ["/", "/server", "/styles", "/noise", "/twins", "/list"])
+      for (const path of ["/", "/server", "/styles", "/noise", "/twins", "/list", "/recipes"])
         await fetch(server.url + path)
       await use({ dir, server })
       await server.stop()

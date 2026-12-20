@@ -1,12 +1,13 @@
 import { toViewport } from "../runtime/snapshot"
-import type { TargetChange } from "../runtime/types"
+import { MORPH_NAMES, type TargetChange } from "../runtime/types"
 import { boxFacsimile, isOpaque, maskFor, measureText, surfaceOf } from "./facsimile"
 import type { Stage } from "./root"
+import { playSweep } from "./recipes"
 import type { Clock } from "./timing"
 
 export const STYLE_DURATION = 800
 
-/** Preview a color, font or size change on top of the already updated element. */
+/** Preview a paint or size change on top of the already updated element. */
 export async function playStyle(stage: Stage, target: Element, change: TargetChange, clock: Clock) {
   const from = toViewport(change.before.rect)
   const to = toViewport(change.after.rect)
@@ -19,19 +20,27 @@ export async function playStyle(stage: Stage, target: Element, change: TargetCha
     changed.has("fontSize")
 
   const { before, after } = change
+  // Every changed value that was measured on both sides travels together.
+  const morphed = MORPH_NAMES.filter(
+    (name) => changed.has(name) && before.styles[name] && after.styles[name],
+  )
   const frames = [before, after].map(({ styles }) => ({
     backgroundColor: styles.backgroundColor,
     color: styles.color,
-    ...(changed.has("borderRadius") ? { borderRadius: styles.borderRadius } : {}),
+    ...Object.fromEntries(morphed.map((name) => [name, styles[name]])),
   }))
+  const flat = morphed.every((name) => name === "color" || name === "backgroundColor")
   const covers = isOpaque(before.styles.backgroundColor) && isOpaque(after.styles.backgroundColor)
   const surface = surfaceOf(target, false)
   const proxy = !resized && surface ? boxFacsimile(target, after.text) : null
+  // Without a copy there is no old look to show. Say where the change is and nothing more.
+  if (!proxy && !resized) return playSweep(stage, target, clock)
   if (proxy && surface) {
-    if (!covers || changed.has("borderRadius")) stage.proxies.append(maskFor(to, surface))
+    if (!covers || !flat) stage.proxies.append(maskFor(to, surface))
     Object.assign(proxy.style, frames[0])
     // The line carries its own computed color. Let it follow the box instead.
-    ;(proxy.firstElementChild as HTMLElement).style.color = "inherit"
+    const line = proxy.firstElementChild as HTMLElement | null
+    if (line) line.style.color = "inherit"
     stage.proxies.append(proxy)
   }
 

@@ -12,6 +12,7 @@ const SVG_NS = "http://www.w3.org/2000/svg"
 export class Cursor {
   private pointer = document.createElement("div")
   private tag = document.createElement("div")
+  private remark = document.createElement("span")
   private at: { x: number; y: number } | null = null
 
   constructor(
@@ -33,6 +34,8 @@ export class Cursor {
     this.pointer.append(svg)
     this.tag.className = "tag"
     this.tag.textContent = "Claude"
+    this.remark.className = "note"
+    this.tag.append(this.remark)
     layer.append(this.pointer, this.tag)
   }
 
@@ -74,6 +77,19 @@ export class Cursor {
       [{ transform: "scale(1)" }, { transform: "scale(.86)" }, { transform: "scale(1)" }],
       150,
       "ease-in-out",
+    )
+  }
+
+  /** What changed, next to the name: words and color swatches. */
+  note(parts: (string | { color: string })[] | null) {
+    this.remark.replaceChildren(
+      ...(parts ?? []).map((part) => {
+        if (typeof part === "string") return part
+        const swatch = document.createElement("span")
+        swatch.className = "swatch"
+        swatch.style.background = part.color
+        return swatch
+      }),
     )
   }
 

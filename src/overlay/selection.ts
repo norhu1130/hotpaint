@@ -31,9 +31,15 @@ export class Selection {
     layer.append(this.box)
   }
 
-  show(rect: Rect, fill = false) {
+  /** The outline itself, for recipes that animate it in their own way. */
+  get element(): HTMLElement {
+    return this.box
+  }
+
+  show(rect: Rect, fill = false, dashed = false) {
     this.stop()
     this.box.toggleAttribute("data-fill", fill)
+    this.box.toggleAttribute("data-dashed", dashed)
     place(this.box, around(rect))
     this.box.style.display = "block"
   }
