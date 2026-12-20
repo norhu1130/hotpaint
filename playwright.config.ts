@@ -1,0 +1,26 @@
+import { defineConfig } from "@playwright/test"
+
+export default defineConfig({
+  testDir: "tests/e2e",
+  outputDir: "evidence/test-results",
+  globalSetup: "./tests/e2e/setup.ts",
+  timeout: 60_000,
+  expect: { timeout: 8000 },
+  fullyParallel: true,
+  // Every worker runs its own Next.js dev server.
+  workers: 3,
+  retries: 0,
+  reporter: [["list"], ["json", { outputFile: "evidence/e2e-results.json" }]],
+  projects: [
+    { name: "chromium", testIgnore: /timing|motion/ },
+    // Timing samples are only meaningful without other work on the machine.
+    { name: "timing", testMatch: /timing|motion/, dependencies: ["chromium"], workers: 1 },
+  ],
+  use: {
+    viewport: { width: 1280, height: 800 },
+    trace: "retain-on-failure",
+    ...(process.env.HOTPAINT_BROWSER === "webkit"
+      ? { browserName: "webkit" as const }
+      : { channel: process.env.HOTPAINT_BROWSER }),
+  },
+})

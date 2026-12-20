@@ -1,0 +1,250 @@
+import { normalizeText } from "../shared/protocol"
+import { STYLE_NAMES, type Frame, type Rect, type Snapshot, type StyleName } from "./types"
+
+export const MAX_TARGETS = 200
+const MAX_CANDIDATES = 2000
+
+const SEMANTIC =
+  "h1,h2,h3,h4,h5,h6,p,a,button,[role=button],img,section,article,main,nav,header,footer,aside,form,ul,ol"
+/** Tracked only when they own text directly. */
+const TEXTUAL = "span,div,li,label,blockquote,figcaption,td,th,dt,dd,strong,em,small,code"
+const CANDIDATE = `${SEMANTIC},${TEXTUAL}`
+
+/** Editable fields, live regions and framework or Hotpaint UI are never read. */
+const EXCLUDED = [
+  "input",
+  "textarea",
+  "select",
+  "option",
+  "output",
+  "[contenteditable]:not([contenteditable=false])",
+  "[aria-live]:not([aria-live=off])",
+  "[role=status]",
+  "[role=alert]",
+  "[role=log]",
+  "[role=timer]",
+  "[role=marquee]",
+  "[role=progressbar]",
+  "[role=textbox]",
+  "script",
+  "style",
+  "head",
+  "noscript",
+  "svg",
+  "nextjs-portal",
+  "next-route-announcer",
+  "hotpaint-overlay",
+].join(",")
+
+export const isExcluded = (element: Element) => element.closest(EXCLUDED) !== null
+
+export function ownText(element: Element): string {
+  let text = ""
+  for (const node of element.childNodes)
+    if (node.nodeType === Node.TEXT_NODE) text += node.nodeValue
+  return normalizeText(text)
+}
+
+const isCandidate = (element: Element) =>
+  element.matches(SEMANTIC) || (element.matches(TEXTUAL) && ownText(element) !== "")
+
+/**
+ * Owns node identity and the viewport set. Live nodes stay in here; snapshots
+ * carry only copied numbers and strings.
+ */
+export class Registry {
+  private uids = new WeakMap<Element, string>()
+  private nodes = new Map<string, WeakRef<Element>>()
+  private nextUid = 1
+  private candidates = new Set<Element>()
+  private onScreen = new Map<Element, boolean>()
+  private intersection: IntersectionObserver
+  private resize: ResizeObserver
+
+  constructor(onResize: () => void) {
+    this.intersection = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        this.onScreen.set(entry.target, entry.isIntersecting)
+        if (entry.isIntersecting) this.resize.observe(entry.target)
+        else this.resize.unobserve(entry.target)
+      }
+    })
+    this.resize = new ResizeObserver(onResize)
+  }
+
+  /** Reconcile the candidate list with the document. Called only when structure may have changed. */
+  refresh() {
+    const found = new Set<Element>()
+    for (const element of document.body.querySelectorAll(CANDIDATE)) {
+      if (found.size >= MAX_CANDIDATES) break
+      if (isCandidate(element) && !isExcluded(element)) found.add(element)
+    }
+    for (const element of this.candidates) {
+      if (found.has(element)) continue
+      this.intersection.unobserve(element)
+      this.resize.unobserve(element)
+      this.onScreen.delete(element)
+      const uid = this.uids.get(element)
+      if (uid && !element.isConnected) this.nodes.delete(uid)
+    }
+    for (const element of found)
+      if (!this.candidates.has(element)) this.intersection.observe(element)
+    this.candidates = found
+  }
+
+  node(uid: string): Element | undefined {
+    const element = this.nodes.get(uid)?.deref()
+    return element?.isConnected ? element : undefined
+  }
+
+  /** Reads only. No writes happen while capturing. */
+  capture(revision: number): Frame {
+    const frame: Frame = new Map()
+    const scroll = { x: window.scrollX, y: window.scrollY }
+    const animated = animatedElements()
+    for (const element of this.candidates) {
+      if (frame.size >= MAX_TARGETS) break
+      // Unknown means the observer has not reported yet. Measure those directly.
+      if (this.onScreen.get(element) === false || !element.isConnected) continue
+      if (isWithin(element, animated)) continue
+      const snapshot = this.read(element, revision, scroll)
+      if (snapshot.visible) frame.set(snapshot.uid, snapshot)
+    }
+    return frame
+  }
+
+  private uid(element: Element): string {
+    let uid = this.uids.get(element)
+    if (!uid) {
+      uid = `n${this.nextUid++}`
+      this.uids.set(element, uid)
+    }
+    if (!this.nodes.has(uid)) this.nodes.set(uid, new WeakRef(element))
+    return uid
+  }
+
+  private read(element: Element, revision: number, scroll: { x: number; y: number }): Snapshot {
+    const box = element.getBoundingClientRect()
+    const computed = getComputedStyle(element)
+    const styles = {} as Record<StyleName, string>
+    for (const name of STYLE_NAMES) styles[name] = computed[name]
+    const onScreen =
+      box.width > 0 &&
+      box.height > 0 &&
+      box.bottom > 0 &&
+      box.right > 0 &&
+      box.top < window.innerHeight &&
+      box.left < window.innerWidth
+    let ancestor = element.parentElement
+    while (ancestor && !this.candidates.has(ancestor)) ancestor = ancestor.parentElement
+    return {
+      uid: this.uid(element),
+      tag: element.tagName.toLowerCase(),
+      domId: element.id || undefined,
+      parentKey: pathOf(element.parentElement),
+      ancestor: ancestor ? this.uid(ancestor) : undefined,
+      neighbors: `${signature(element.previousElementSibling)}|${signature(element.nextElementSibling)}`,
+      slot: slotOf(element),
+      text: ownText(element),
+      rect: { x: box.x + scroll.x, y: box.y + scroll.y, width: box.width, height: box.height },
+      scroll,
+      pinned: isPinned(element),
+      styles,
+      interaction: interactionOf(element),
+      visible: onScreen && computed.visibility === "visible" && computed.opacity !== "0",
+      revision,
+    }
+  }
+
+  dispose() {
+    this.intersection.disconnect()
+    this.resize.disconnect()
+    this.candidates.clear()
+    this.onScreen.clear()
+    this.nodes.clear()
+  }
+}
+
+/** Elements with a running page animation or transition. Their geometry is not a settled value. */
+export function animatedElements(): Set<Element> {
+  const elements = new Set<Element>()
+  for (const animation of document.getAnimations?.() ?? []) {
+    const effect = animation.effect
+    if (animation.playState !== "running" || !(effect instanceof KeyframeEffect)) continue
+    if (effect.target && effect.target.getRootNode() === document) elements.add(effect.target)
+  }
+  return elements
+}
+
+/** True while a finite page transition runs, so the caller should wait for it to finish. */
+export function hasFiniteAnimation(): boolean {
+  return (document.getAnimations?.() ?? []).some((animation) => {
+    const effect = animation.effect
+    return (
+      animation.playState === "running" &&
+      effect instanceof KeyframeEffect &&
+      effect.target?.getRootNode() === document &&
+      !isExcluded(effect.target) &&
+      Number.isFinite(effect.getComputedTiming().endTime)
+    )
+  })
+}
+
+function isWithin(element: Element, roots: Set<Element>): boolean {
+  if (roots.size === 0) return false
+  for (let node: Element | null = element; node; node = node.parentElement)
+    if (roots.has(node)) return true
+  return false
+}
+
+function slotOf(element: Element): number {
+  let slot = 0
+  for (let node = element.previousElementSibling; node; node = node.previousElementSibling) slot++
+  return slot
+}
+
+function pathOf(element: Element | null): string {
+  const parts: string[] = []
+  for (let node = element; node && node !== document.body; node = node.parentElement) {
+    if (node.id) {
+      parts.push(`#${node.id}`)
+      break
+    }
+    parts.push(`${node.tagName.toLowerCase()}:${slotOf(node)}`)
+  }
+  return parts.reverse().join(">")
+}
+
+function signature(element: Element | null): string {
+  if (!element) return ""
+  if (isExcluded(element)) return element.tagName.toLowerCase()
+  return `${element.tagName.toLowerCase()}#${element.id}:${ownText(element).slice(0, 40)}`
+}
+
+function isPinned(element: Element): boolean {
+  for (
+    let node: Element | null = element;
+    node && node !== document.body;
+    node = node.parentElement
+  ) {
+    const { position } = getComputedStyle(node)
+    if (position === "fixed" || position === "sticky") return true
+  }
+  return false
+}
+
+function interactionOf(element: Element): string {
+  let state = ""
+  let node: Element | null = element
+  for (let depth = 0; depth < 4 && node && node !== document.body; depth++) {
+    state += `${+node.matches(":hover")}${+node.matches(":focus-within")}${+node.matches(":active")}`
+    node = node.parentElement
+  }
+  return state
+}
+
+export const toViewport = (rect: Rect): Rect => ({
+  ...rect,
+  x: rect.x - window.scrollX,
+  y: rect.y - window.scrollY,
+})

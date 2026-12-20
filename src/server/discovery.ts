@@ -1,0 +1,90 @@
+import { createHash } from "node:crypto"
+import {
+  chmodSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+export type Discovery = { v: 1; run: string; port: number; token: string; pid: number }
+
+/**
+ * Per-user directory. On Unix the path is fixed instead of following TMPDIR, because an
+ * agent sandbox may give the hook a different TMPDIR than the dev server has.
+ */
+function directory(): string {
+  const uid = process.getuid?.()
+  return uid === undefined ? join(tmpdir(), "hotpaint") : `/tmp/hotpaint-${uid}`
+}
+
+export function discoveryPath(root: string): string {
+  const key = createHash("sha256").update(realpathSync(root)).digest("hex").slice(0, 32)
+  return join(directory(), `${key}.json`)
+}
+
+/** The directory must be a real one that belongs to this user and is closed to others. */
+function isPrivate(path: string): boolean {
+  const stat = lstatSync(path)
+  if (process.getuid === undefined) return true
+  const own = stat.uid === process.getuid()
+  return own && !stat.isSymbolicLink() && (stat.mode & 0o077) === 0
+}
+
+export function readDiscovery(root: string): Discovery | null {
+  try {
+    const path = discoveryPath(root)
+    if (!isPrivate(directory()) || !isPrivate(path)) return null
+    const value = JSON.parse(readFileSync(path, "utf8")) as Partial<Discovery>
+    if (value.v !== 1 || typeof value.run !== "string" || typeof value.token !== "string")
+      return null
+    if (!Number.isInteger(value.port) || !Number.isInteger(value.pid)) return null
+    return value as Discovery
+  } catch {
+    return null
+  }
+}
+
+/** Publish complete contents in one step. Returns false when a file is already there. */
+export function writeDiscovery(root: string, discovery: Discovery): boolean {
+  const folder = directory()
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  if (!isPrivate(folder)) {
+    if (lstatSync(folder).uid !== process.getuid?.()) throw new Error("unsafe runtime directory")
+    chmodSync(folder, 0o700)
+  }
+  const path = discoveryPath(root)
+  const draft = `${path}.${process.pid}.tmp`
+  writeFileSync(draft, JSON.stringify(discovery), { mode: 0o600 })
+  try {
+    linkSync(draft, path)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false
+    throw error
+  } finally {
+    rmSync(draft, { force: true })
+  }
+}
+
+export function removeDiscovery(root: string, run: string) {
+  if (readDiscovery(root)?.run === run) rmSync(discoveryPath(root), { force: true })
+}
+
+/** A pid can be reused, so ask the bridge itself whether this run is alive. */
+export async function isLive({ port, run }: Discovery): Promise<boolean> {
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${port}/v1/health?run=${encodeURIComponent(run)}`,
+      { signal: AbortSignal.timeout(500) },
+    )
+    return response.status === 204
+  } catch {
+    return false
+  }
+}

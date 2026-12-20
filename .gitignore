@@ -1,0 +1,10 @@
+node_modules/
+dist/
+evidence/
+.next/
+*.tgz
+.DS_Store
+next-env.d.ts
+*.tsbuildinfo
+test-results/
+playwright-report/

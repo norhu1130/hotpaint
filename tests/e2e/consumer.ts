@@ -1,0 +1,78 @@
+import { spawn, spawnSync, type ChildProcess } from "node:child_process"
+import { cpSync, mkdirSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+
+export const REPO = resolve(import.meta.dirname, "../..")
+/** The space is deliberate: every run also covers quoting. */
+export const WORK = join(tmpdir(), "hotpaint e2e")
+export const TARBALL = join(WORK, "hotpaint-0.1.0.tgz")
+export const PLAYGROUND = join(REPO, "playground/next-app")
+/** The playground with its lockfile normalized by the npm under test. */
+export const CLEAN = join(WORK, "clean")
+export const TEMPLATE = join(WORK, "template")
+
+export function run(cwd: string, command: string, args: string[], env = process.env) {
+  const result = spawnSync(command, args, { cwd, env, encoding: "utf8" })
+  return { status: result.status, output: `${result.stdout}${result.stderr}` }
+}
+
+export function mustRun(cwd: string, command: string, args: string[]) {
+  const { status, output } = run(cwd, command, args)
+  if (status !== 0) throw new Error(`${command} ${args.join(" ")} exited ${status}\n${output}`)
+  return output
+}
+
+/** Copy an app without build output. Uses file clones where the disk supports them. */
+export function copyApp(from: string, to: string) {
+  rmSync(to, { recursive: true, force: true })
+  mkdirSync(WORK, { recursive: true })
+  if (process.platform === "darwin") mustRun(WORK, "cp", ["-cR", from, to])
+  else cpSync(from, to, { recursive: true, verbatimSymlinks: true })
+  rmSync(join(to, ".next"), { recursive: true, force: true })
+}
+
+export type Server = {
+  url: string
+  child: ChildProcess
+  output: () => string
+  exited: Promise<number | null>
+  stop: (signal?: NodeJS.Signals) => Promise<number | null>
+}
+
+/** Start a command that prints the Next.js banner and wait until it serves requests. */
+export async function serve(cwd: string, command: string, args: string[]): Promise<Server> {
+  const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"] })
+  let output = ""
+  const exited = new Promise<number | null>((done) => child.once("close", (code) => done(code)))
+  const url = await new Promise<string>((found, failed) => {
+    const read = (chunk: Buffer) => {
+      output += chunk
+      const match = /Local:\s+(http:\/\/\S+)/.exec(output)
+      if (match && output.includes("Ready")) found(match[1]!)
+    }
+    child.stdout.on("data", read)
+    child.stderr.on("data", read)
+    void exited.then((code) => failed(new Error(`Server exited ${code}\n${output}`)))
+  })
+  return {
+    url,
+    child,
+    output: () => output,
+    exited,
+    stop(signal = "SIGINT") {
+      if (child.exitCode === null && child.signalCode === null) child.kill(signal)
+      return exited
+    },
+  }
+}
+
+export const hotpaintDev = (cwd: string, args: string[] = ["-p", "0"]) =>
+  serve(cwd, process.execPath, [
+    "node_modules/hotpaint/dist/cli.cjs",
+    "dev",
+    "--",
+    "next",
+    "dev",
+    ...args,
+  ])

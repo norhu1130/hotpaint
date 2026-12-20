@@ -1,0 +1,92 @@
+import { Player } from "../overlay/queue"
+import { Overlay, type Status } from "../overlay/root"
+import { Connection, type ConnectionState } from "./connection"
+import { Observer } from "./observer"
+
+// Next.js replaces these literal names at compile time. They are absent under bare `next dev`.
+const PORT = process.env.NEXT_PUBLIC_HOTPAINT_PORT
+const RUN = process.env.NEXT_PUBLIC_HOTPAINT_RUN
+
+const STORAGE_KEY = "hotpaint:motion"
+const SINGLETON = Symbol.for("hotpaint")
+
+function readPreference(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEY) !== "off"
+  } catch {
+    return true
+  }
+}
+
+function writePreference(on: boolean) {
+  try {
+    localStorage.setItem(STORAGE_KEY, on ? "on" : "off")
+  } catch {
+    // Storage can be blocked. The choice then lasts for this page only.
+  }
+}
+
+/** Hydration must finish first: React owns everything under <html> until then. */
+async function pageReady() {
+  if (document.readyState !== "complete")
+    await new Promise((resolve) => window.addEventListener("load", resolve, { once: true }))
+  await new Promise<void>((resolve) => {
+    if ("requestIdleCallback" in window) requestIdleCallback(() => resolve(), { timeout: 1000 })
+    else setTimeout(resolve, 200)
+  })
+  for (let frame = 0; frame < 2; frame++)
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+}
+
+async function main() {
+  await pageReady()
+  const overlay = new Overlay(() => setMotion(!motion))
+  const player = new Player(overlay)
+  let motion = readPreference()
+  let observer: Observer | null = null
+  let connection: Connection | null = null
+
+  const statusOf = (state: ConnectionState): Status =>
+    state === "connected" ? "Connected" : state === "reconnecting" ? "Reconnecting" : "DOM only"
+
+  const start = () => {
+    overlay.setStatus("DOM only")
+    observer = new Observer(player)
+    void observer.start()
+    if (!PORT || !RUN) return
+    connection = new Connection(
+      PORT,
+      RUN,
+      (state) => {
+        overlay.setStatus(statusOf(state))
+        if (!observer) return
+        if (state === "connected") observer.connected = true
+        else observer.disconnect()
+      },
+      (event) => observer?.receive(event),
+    )
+  }
+  const stop = () => {
+    connection?.close()
+    observer?.dispose()
+    connection = null
+    observer = null
+    player.cancel()
+    overlay.setStatus("Paused")
+  }
+  const setMotion = (on: boolean) => {
+    motion = on
+    writePreference(on)
+    if (on) start()
+    else stop()
+  }
+
+  if (motion) start()
+  else stop()
+}
+
+const scope = globalThis as unknown as Record<symbol, boolean | undefined>
+if (typeof window !== "undefined" && !scope[SINGLETON]) {
+  scope[SINGLETON] = true
+  main().catch((error: unknown) => console.warn("[hotpaint] disabled:", error))
+}
