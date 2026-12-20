@@ -90,7 +90,12 @@ test("shell commands count only for UI files they name and change", () => {
   utimesSync(file, now / 1000, now / 1000)
   const sed = "sed -i '' 's/SECRET/New/' app/Hero.tsx && cat app/Hero.tsx"
   const event = bash(sed, now + 20)
-  expect(event).toMatchObject({ tool: "Bash", phase: "complete" })
+  expect(event).toMatchObject({ tool: "Bash", phase: "complete", spanMs: 50 })
+  // However long a command ran, it reaches back half a minute at most.
+  expect(bash(sed, now + 20, { duration_ms: 9e6 })).toMatchObject({ spanMs: 30_000 })
+  expect(parseEvent({ ...event, spanMs: 30_001 })).toBeNull()
+  expect(parseEvent({ ...event, spanMs: 1.5 })).toBeNull()
+  expect(parseEvent({ ...event, tool: "Edit" })).toBeNull()
   expect(event).not.toHaveProperty("oldTextHint")
   expect(parseEvent(event)).not.toBeNull()
   expect(JSON.stringify(event)).not.toContain("SECRET")

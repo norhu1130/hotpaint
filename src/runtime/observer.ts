@@ -1,6 +1,6 @@
-import type { EventV1 } from "../shared/protocol"
+import { MAX_SPAN, type EventV1 } from "../shared/protocol"
 import type { Player } from "../overlay/queue"
-import { Correlator, isCounter, LATE_WINDOW, RENDER_WINDOW } from "./correlator"
+import { Correlator, MAX_FOCAL, isCounter, LATE_WINDOW, RENDER_WINDOW } from "./correlator"
 import { diffFrames, foldChange } from "./diff"
 import { Restless } from "./noise"
 import { hasFiniteAnimation, isExcluded, Registry } from "./snapshot"
@@ -45,6 +45,9 @@ export class Observer {
   private expiryTimer = 0
   private sampleTimers = new Set<number>()
   private userAt = -Infinity
+  /** Edits of Claude that completed while the tab could not be seen. */
+  private missed = 0
+  private returning = false
   private suppressUntil = 0
   private restless = new Restless()
   private textSince = new Map<string, { text: string; at: number }>()
@@ -84,7 +87,11 @@ export class Observer {
   }
 
   receive(event: EventV1) {
-    if (document.visibilityState !== "visible") return
+    if (document.visibilityState !== "visible") {
+      // Nothing can be shown now. What changed is shown when the tab is looked at again.
+      if (event.phase === "complete") this.missed++
+      return
+    }
     const now = performance.now()
     const transition = this.correlator.receive(event, now)
     if (!transition) return
@@ -137,6 +144,8 @@ export class Observer {
     const options = { capture: true, passive: true, signal }
     const onUser = (event: Event) => {
       if (event.target instanceof Element && event.target.closest("hotpaint-overlay")) return
+      // The click that brings the window back must not erase what it came back to see.
+      if (this.returning) return
       this.userAt = performance.now()
       this.suppressUntil = Math.max(this.suppressUntil, this.userAt + USER_WINDOW)
       this.reset()
@@ -146,8 +155,30 @@ export class Observer {
     window.addEventListener("resize", onUser, options)
     window.addEventListener("scroll", onUser, options)
     window.addEventListener("pageshow", (event) => event.persisted && this.reset(), { signal })
-    document.addEventListener("visibilitychange", () => this.reset(), { signal })
+    document.addEventListener("visibilitychange", () => this.onVisibility(), { signal })
     window.addEventListener("popstate", () => this.checkRoute(), { signal })
+  }
+
+  /**
+   * The page as it was when the tab was hidden stays the baseline while Claude edits behind
+   * the user's back, so that coming back shows where.
+   */
+  private onVisibility() {
+    if (document.visibilityState !== "visible") {
+      this.missed = 0
+      this.player.cancel()
+      return
+    }
+    const missed = this.missed
+    this.missed = 0
+    const url = location.pathname + location.search
+    if (missed === 0 || !this.ready || url !== this.url) return this.reset()
+    this.player.cancel()
+    this.correlator.reset()
+    this.ring = []
+    this.returning = true
+    this.structureChanged = true
+    this.schedule(QUIET)
   }
 
   private checkRoute() {
@@ -254,8 +285,23 @@ export class Observer {
     if (this.lastMutation <= this.measuredAt) this.dirty = false
     this.stable = frame
     this.revision++
+    const returning = this.returning
+    this.returning = false
     const silent = this.rebaseline || !this.ready || now < this.suppressUntil
     this.rebaseline = false
+    if (returning && !silent) {
+      this.remember(frame, now)
+      const changes = diffFrames(before, frame)
+      const noisy = this.restless.noisy(changes, now, true)
+      const mine = changes.filter((change) => !noisy.has(change.uid))
+      // The moment has passed, so this says where and does not replay.
+      this.player.play({
+        changes: mine.slice(0, MAX_FOCAL),
+        label: mine.length <= MAX_FOCAL ? "claude" : null,
+        brief: true,
+      })
+      return
+    }
     this.ready = true
     const since = this.textSince
     this.remember(frame, now)
@@ -298,9 +344,11 @@ export class Observer {
   private claim() {
     const now = performance.now()
     const held = this.correlator.operations.length > 0
-    this.ring = this.ring.filter(
-      ({ at, changes }) => changes.length > 0 && now - at <= (held ? RENDER_WINDOW : LATE_WINDOW),
-    )
+    const fresh = held ? RENDER_WINDOW : LATE_WINDOW
+    // Past the usual wait a change is kept for one reason: a command that was running all
+    // along reports only when it ends. Without a bridge nothing will ever report.
+    const keep = this.connected ? MAX_SPAN : fresh
+    this.ring = this.ring.filter(({ at, changes }) => changes.length > 0 && now - at <= keep)
     for (const revision of this.ring) {
       const noisy = new Set([
         ...this.restless.noisy(revision.changes, now, this.connected),
@@ -317,7 +365,10 @@ export class Observer {
       }
       const trusted = now - this.userAt > USER_DOUBT
       for (;;) {
-        const result = this.correlator.attribute(revision.changes, trusted, noisy)
+        const stale = now - revision.at > fresh
+        const result = this.correlator.attribute(revision.changes, trusted, noisy, (op) =>
+          stale ? op.from !== undefined && op.from <= revision.at : true,
+        )
         if (!result) break
         revision.changes = result.rest
         if (result.op) this.correlator.close(result.op, now)

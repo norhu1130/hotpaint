@@ -29,7 +29,11 @@ export async function startBridge(): Promise<Bridge> {
   // Empty until the port is known, so early connections fail closed.
   let origins = new Set<string>()
   const tabs = new Set<WebSocket>()
-  let active: WebSocket | null = null
+  /** Visible tabs and all tabs, the most recently active one last. */
+  const visible = new Set<WebSocket>()
+  const recent = new Set<WebSocket>()
+  /** Without a visible tab the last one used gets the events, to show them on return. */
+  const activeTab = () => [...visible].at(-1) ?? [...recent].at(-1)
 
   const server = createServer((request, response) => void handle(request, response))
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 })
@@ -67,6 +71,7 @@ export async function startBridge(): Promise<Bridge> {
     }
     if (!event) return reply(400)
     if (event.run !== run) return reply(409)
+    const active = activeTab()
     if (active) send(active, { type: "event", event })
     reply(202)
   }
@@ -91,12 +96,16 @@ export async function startBridge(): Promise<Bridge> {
       tab.on("message", (data, binary) => {
         const message = binary ? null : parseClientMessage(String(data))
         if (!message) return
-        if (message.visible) active = tab
-        else if (active === tab) active = null
+        // When the front tab closes or hides, the one before it takes over.
+        visible.delete(tab)
+        if (message.visible) visible.add(tab)
+        recent.delete(tab)
+        recent.add(tab)
       })
       tab.on("close", () => {
         tabs.delete(tab)
-        if (active === tab) active = null
+        visible.delete(tab)
+        recent.delete(tab)
       })
       tab.on("error", () => tab.terminate())
       send(tab, { type: "hello", run })

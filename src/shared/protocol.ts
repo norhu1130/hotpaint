@@ -11,6 +11,8 @@ export type EventV1 = {
   fileKey: string
   at: number
   oldTextHint?: string
+  /** How long a command ran before this event. Its edit can be that old. */
+  spanMs?: number
 }
 
 /** Bridge to tab. */
@@ -21,6 +23,7 @@ export type ClientMessage = { type: "active"; visible: boolean }
 
 export const MAX_EVENT_BYTES = 8 * 1024
 export const MAX_HINT_LENGTH = 200
+export const MAX_SPAN = 30_000
 
 const KEY = /^[A-Za-z0-9_-]{1,64}$/
 const PHASES = new Set<unknown>(["prepare", "complete", "failed"])
@@ -36,6 +39,7 @@ const FIELDS = new Set([
   "fileKey",
   "at",
   "oldTextHint",
+  "spanMs",
 ])
 
 const isKey = (value: unknown): value is string => typeof value === "string" && KEY.test(value)
@@ -47,13 +51,17 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export function parseEvent(value: unknown): EventV1 | null {
   if (!isRecord(value)) return null
   if (Object.keys(value).some((key) => !FIELDS.has(key))) return null
-  const { v, run, session, op, phase, agent, tool, fileKey, at, oldTextHint } = value
+  const { v, run, session, op, phase, agent, tool, fileKey, at, oldTextHint, spanMs } = value
   if (v !== 1 || agent !== "claude" || !PHASES.has(phase) || !TOOLS.has(tool)) return null
   if (!isKey(run) || !isKey(session) || !isKey(op) || !isKey(fileKey)) return null
   if (typeof at !== "number" || !Number.isFinite(at) || at < 0) return null
   if (oldTextHint !== undefined) {
     if (typeof oldTextHint !== "string") return null
     if (oldTextHint.length === 0 || oldTextHint.length > MAX_HINT_LENGTH) return null
+  }
+  if (spanMs !== undefined) {
+    if (tool !== "Bash" || !Number.isInteger(spanMs)) return null
+    if ((spanMs as number) < 0 || (spanMs as number) > MAX_SPAN) return null
   }
   return value as EventV1
 }

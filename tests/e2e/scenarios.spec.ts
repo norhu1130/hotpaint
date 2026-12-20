@@ -460,3 +460,43 @@ test("E23 Escape clears every pointer of one edit, and separate edits take turns
   }, seen)
   expect(Math.max(...(await app.samples()).slice(seen).map((s) => s.pointers))).toBe(1)
 })
+
+test("E36 a command that keeps running after its edit is still shown as Claude's", async ({
+  app,
+}) => {
+  await app.open()
+  // What an agent does: write the file, then format and type-check for seconds.
+  await app.shell(
+    `sed -i.bak 's/${H1[0]}/${H1[1]}/' app/Hero.tsx && rm app/Hero.tsx.bak && sleep 4`,
+    HERO,
+  )
+  const samples = await app.playback()
+  expect(count(samples, named)).toBe(1)
+  await expect(app.page.locator("h1")).toHaveText(H1[1])
+})
+
+test("E37 an edit made while the tab was hidden is pointed out on return", async ({ app }) => {
+  await app.open()
+  const see = (state: "hidden" | "visible") =>
+    app.page.evaluate((state) => {
+      Object.defineProperty(document, "visibilityState", { get: () => state, configurable: true })
+      document.dispatchEvent(new Event("visibilitychange"))
+    }, state)
+  // The terminal covers the browser while Claude works.
+  await see("hidden")
+  await app.edit(HERO, H1[0], H1[1])
+  await expect(app.page.locator("h1")).toHaveText(H1[1])
+  const away = await app.quiet(1500)
+  expect(count(away, (s) => s.outline || s.tag || s.pointer)).toBe(0)
+  await see("visible")
+  const samples = await app.playback()
+  expect(count(samples, named)).toBe(1)
+  // It says where. The old text is not brought back to be typed over.
+  expect(samples.every((s) => s.marked === null)).toBe(true)
+
+  // Coming back to a page that nobody edited shows nothing.
+  await see("hidden")
+  await app.page.waitForTimeout(300)
+  await see("visible")
+  expect(count(await app.quiet(1200), (s) => s.outline || s.tag)).toBe(0)
+})

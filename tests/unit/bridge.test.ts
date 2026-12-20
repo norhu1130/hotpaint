@@ -99,7 +99,16 @@ test("only the most recently active visible tab receives events", async () => {
   a.socket.send("garbage")
   await Promise.all([flush(a.socket), flush(b.socket)])
   expect(await post(JSON.stringify(event({ op: "p" })))).toBe(202)
-  await flush(b.socket)
+  await Promise.all([flush(a.socket), flush(b.socket)])
+  expect(b.messages).toHaveLength(2)
+  // The tab that was in front before is still visible and takes over.
+  expect(a.messages.map((m) => m.type)).toEqual(["hello", "event"])
+  // With every tab hidden, the one used last still hears what happens meanwhile.
+  a.active(false)
+  await flush(a.socket)
+  await post(JSON.stringify(event({ op: "q" })))
+  await Promise.all([flush(a.socket), flush(b.socket)])
+  expect(a.messages).toHaveLength(3)
   expect(b.messages).toHaveLength(2)
 })
 

@@ -93,3 +93,16 @@ test("pending operations are bounded", () => {
   for (let i = 0; i < 100; i++) correlator.receive(event(`${i}`, "prepare"), 0)
   expect(correlator.operations.length).toBeLessThanOrEqual(32)
 })
+
+test("a command owns what changed while it ran, and nothing older", () => {
+  const during = (at: number) => (op: { from?: number }) => op.from !== undefined && op.from <= at
+  // It ran from 5000 to 9000 and reports at its end.
+  correlator.receive(event("1", "complete", { tool: "Bash", spanMs: 4000 }), 9000)
+  expect(correlator.attribute(edit("a"), true, none, during(1000))).toBeNull()
+  expect(correlator.attribute(edit("a"), true, none, during(6000))?.label).toBe("claude")
+})
+
+test("an edit tool reports at once and never reaches back", () => {
+  correlator.receive(event("1", "complete"), 9000)
+  expect(correlator.attribute(edit("a"), true, none, (op) => op.from !== undefined)).toBeNull()
+})

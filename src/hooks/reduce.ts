@@ -1,7 +1,13 @@
 import { createHmac } from "node:crypto"
 import { realpathSync, statSync } from "node:fs"
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path"
-import { MAX_HINT_LENGTH, normalizeText, type EventV1, type Phase } from "../shared/protocol"
+import {
+  MAX_HINT_LENGTH,
+  MAX_SPAN,
+  normalizeText,
+  type EventV1,
+  type Phase,
+} from "../shared/protocol"
 
 const PHASES: Record<string, Phase> = {
   PreToolUse: "prepare",
@@ -112,12 +118,14 @@ export function reduceHook(
   const cwd = asString(input.cwd) ?? root
 
   let file: string | null
+  let spanMs: number | undefined
   if (tool === "Bash") {
     const command = asString(toolInput.command)
     if (!command || phase === "prepare") return null
     const duration = typeof input.duration_ms === "number" ? input.duration_ms : DEFAULT_DURATION
     const since = (context.startedAt ?? context.now) - duration - CLOCK_SLACK
     file = filesChangedBy(command, root, cwd, since).join("\n") || null
+    spanMs = Math.min(MAX_SPAN, Math.max(0, Math.round(duration)))
     // A command can fail after its edit, for example when a final grep finds nothing.
     phase = "complete"
   } else {
@@ -143,5 +151,6 @@ export function reduceHook(
     fileKey: alias(`file:${file}`),
     at: context.now,
     ...(oldTextHint ? { oldTextHint } : {}),
+    ...(spanMs === undefined ? {} : { spanMs }),
   }
 }

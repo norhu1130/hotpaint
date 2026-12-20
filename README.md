@@ -59,7 +59,7 @@ This undoes only what `init` added. If you edited one of those parts, it is left
 
 Everything stays on your machine. There is no telemetry.
 
-The hook reads Claude Code's Edit, Write and Bash events and passes on only this: a phase, the tool name, a time, and scrambled identifiers for the session, operation and file. For an Edit that replaces a single piece of visible text, it also passes that old text (200 characters at most) so the right element can be found. A shell command counts only if it names a UI file and changed it. New text, file contents, commands, prompts and file paths are never passed on. Events go to a server on `127.0.0.1`. Sending one requires a private key. The server passes them on only to a page that presents your app's origin and the identifier of the current run. Both are also available to other programs on your machine, so a local program could read these events. Nothing is saved.
+The hook reads Claude Code's Edit, Write and Bash events and passes on only this: a phase, the tool name, a time, how long a shell command ran, and scrambled identifiers for the session, operation and file. For an Edit that replaces a single piece of visible text, it also passes that old text (200 characters at most) so the right element can be found. A shell command counts only if it names a UI file and changed it. New text, file contents, commands, prompts and file paths are never passed on. Events go to a server on `127.0.0.1`. Sending one requires a private key. The server passes them on only to a page that presents your app's origin and the identifier of the current run. Both are also available to other programs on your machine, so a local program could read these events. Nothing is saved.
 
 Production builds contain no Hotpaint code.
 
@@ -84,7 +84,9 @@ Known limits:
 - Form fields, editable text and live regions are never read or animated.
 - Text that wraps, contains nested elements, or uses joined scripts such as Arabic gets an outline instead of typing.
 - Elements on images, gradients or translucent backgrounds move as an outline, without a copy.
-- Edits made by a shell command are missed when the command does not name the file, or keeps running for more than about a second after the edit.
+- Edits made by a shell command are missed when the command does not name the file, or keeps running for more than 30 seconds after the edit. A command reports only when it ends, so its edit gets a still outline at that moment and is not replayed.
+- While the browser tab is hidden, for example behind the terminal, nothing is animated. When you come back, the places Claude changed meanwhile get a still outline. Changes the app made by itself in that time can be among them.
+- When one edit changes more than six places, such as a redesign of the whole page, six of them get an outline without a name.
 - One edit can be shown in up to six places. Larger ones get a plain outline on a few of them.
 - A number that changed by itself in the last three seconds is treated as a counter and skipped.
 - Anything that changed four times in ten seconds, or three times in a minute, without Claude is treated as the page's own activity and skipped until it rests. This covers text, images, colors, positions and elements that come and go. Changes you make by hand count too, so an edit by Claude right after three quick ones of your own can be missed. Until that rhythm has been seen, such a change can still get Claude's name.

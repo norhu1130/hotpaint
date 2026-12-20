@@ -10,7 +10,9 @@ const CLOSED_TTL = 10_000
 /** A permission prompt can sit between prepare and complete for minutes. */
 const DORMANT_TTL = 10 * 60_000
 const MAX_PENDING = 32
-const MAX_FOCAL = 6
+export const MAX_FOCAL = 6
+/** A command's edit can show a moment before the command is measured to have begun. */
+const SPAN_SLACK = 500
 
 export type Operation = {
   key: string
@@ -18,6 +20,8 @@ export type Operation = {
   hint?: string
   completed: boolean
   deadline: number
+  /** Receipt time minus the time a command ran. Changes since then can be its work. */
+  from?: number
 }
 
 export type Transition = { type: "prepared" | "completed" | "failed"; op: Operation }
@@ -57,6 +61,7 @@ export class Correlator {
     op.hint ??= event.oldTextHint ?? this.dormant.get(key)?.hint
     this.dormant.delete(key)
     op.completed = true
+    if (event.spanMs !== undefined) op.from = now - event.spanMs - SPAN_SLACK
     op.deadline = now + RENDER_WINDOW
     return { type: "completed", op }
   }
@@ -114,10 +119,15 @@ export class Correlator {
   /**
    * Decide who owns a set of changes. Returns null while the answer is not known yet.
    * `trusted` is false when the user just interacted with the page. `noisy` lists elements
-   * that change on their own.
+   * that change on their own. `covers` narrows the operations that may own them.
    */
-  attribute(changes: TargetChange[], trusted: boolean, noisy: Set<string>): Attribution | null {
-    const done = this.operations.filter((op) => op.completed)
+  attribute(
+    changes: TargetChange[],
+    trusted: boolean,
+    noisy: Set<string>,
+    covers: (op: Operation) => boolean = () => true,
+  ): Attribution | null {
+    const done = this.operations.filter((op) => op.completed && covers(op))
     if (done.length === 0) return null
 
     for (const op of done) {
