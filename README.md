@@ -87,6 +87,7 @@ Known limits:
 - Edits made by a shell command are missed when the command does not name the file, or keeps running for more than about a second after the edit.
 - One edit can be shown in up to six places. Larger ones get a plain outline on a few of them.
 - A number that changed by itself in the last three seconds is treated as a counter and skipped.
+- Anything that changed four times in ten seconds, or three times in a minute, without Claude is treated as the page's own activity and skipped until it rests. This covers text, images, colors, positions and elements that come and go. Changes you make by hand count too, so an edit by Claude right after three quick ones of your own can be missed. Until that rhythm has been seen, such a change can still get Claude's name.
 - Added and removed elements get an outline only while an edit of Claude is being shown.
 - A box without text is followed only when it has a background, border or shadow. A layout or gap change on a plain wrapper is shown through its children, and only when four or more of them moved.
 - Gradients, filters, masks and similar paint cannot be redrawn in their old state. They get a line that sweeps across the element, which can also happen when the element looks the same as before.

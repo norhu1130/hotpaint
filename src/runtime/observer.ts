@@ -2,6 +2,7 @@ import type { EventV1 } from "../shared/protocol"
 import type { Player } from "../overlay/queue"
 import { Correlator, isCounter, LATE_WINDOW, RENDER_WINDOW } from "./correlator"
 import { diffFrames, foldChange } from "./diff"
+import { Restless } from "./noise"
 import { hasFiniteAnimation, isExcluded, Registry } from "./snapshot"
 import type { Frame, TargetChange } from "./types"
 
@@ -45,7 +46,7 @@ export class Observer {
   private sampleTimers = new Set<number>()
   private userAt = -Infinity
   private suppressUntil = 0
-  private textTicks = new Map<string, number[]>()
+  private restless = new Restless()
   private textSince = new Map<string, { text: string; at: number }>()
   private url = location.pathname + location.search
   private listeners = new AbortController()
@@ -261,7 +262,7 @@ export class Observer {
     if (silent) return
 
     let changes = diffFrames(before, frame)
-    this.trackNoise(changes, now)
+    this.restless.record(changes, now)
     if (changes.length === 0) return
     // A newer change of the same element replaces the older, unpresented one.
     for (const revision of this.ring) {
@@ -293,21 +294,6 @@ export class Observer {
     this.textSince = next
   }
 
-  /** Remember how often each text changes, to recognize tickers. */
-  private trackNoise(changes: TargetChange[], now: number) {
-    for (const change of changes) {
-      if (!change.actions.some((action) => action.kind === "text")) continue
-      const ticks = (this.textTicks.get(change.uid) ?? []).filter((at) => now - at < 10_000)
-      this.textTicks.set(change.uid, [...ticks, now].slice(-RING))
-    }
-    for (const [uid, ticks] of this.textTicks)
-      if (now - ticks.at(-1)! > 10_000) this.textTicks.delete(uid)
-  }
-
-  private get noisy(): Set<string> {
-    return new Set([...this.textTicks].filter(([, ticks]) => ticks.length >= 4).map(([uid]) => uid))
-  }
-
   /** Try to give recent changes an owner, then present what is decided. */
   private claim() {
     const now = performance.now()
@@ -315,9 +301,11 @@ export class Observer {
     this.ring = this.ring.filter(
       ({ at, changes }) => changes.length > 0 && now - at <= (held ? RENDER_WINDOW : LATE_WINDOW),
     )
-    const tickers = this.noisy
     for (const revision of this.ring) {
-      const noisy = new Set([...tickers, ...revision.counters])
+      const noisy = new Set([
+        ...this.restless.noisy(revision.changes, now, this.connected),
+        ...revision.counters,
+      ])
       if (!this.connected && this.correlator.operations.length === 0) {
         // Without an operation, content that comes and goes is the app at work.
         const changes = revision.changes.filter(
@@ -335,9 +323,9 @@ export class Observer {
         if (result.op) this.correlator.close(result.op, now)
         // Owned edits are not ticks, however quickly they follow each other.
         if (result.label)
-          for (const { uid } of result.changes) {
-            this.textTicks.delete(uid)
-            const known = this.textSince.get(uid)
+          for (const change of result.changes) {
+            this.restless.forget(change)
+            const known = this.textSince.get(change.uid)
             if (known) known.at = -Infinity
           }
         this.player.play({

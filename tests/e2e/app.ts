@@ -228,7 +228,16 @@ export const test = base.extend<{ app: App }, { consumer: { dir: string; server:
       copyApp(TEMPLATE, dir)
       const server = await hotpaintDev(dir)
       // Compile the routes up front so that no scenario measures a cold build.
-      for (const path of ["/", "/server", "/styles", "/noise", "/twins", "/list", "/recipes"])
+      for (const path of [
+        "/",
+        "/server",
+        "/styles",
+        "/noise",
+        "/twins",
+        "/list",
+        "/recipes",
+        "/restless",
+      ])
         await fetch(server.url + path)
       await use({ dir, server })
       await server.stop()

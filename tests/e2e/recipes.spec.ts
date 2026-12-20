@@ -165,3 +165,17 @@ test("E34 a change inside an svg sweeps the whole drawing", async ({ app }) => {
   expect(Math.abs(scan.y - box.y)).toBeLessThan(1)
   expect(Math.abs(scan.height - box.height)).toBeLessThan(1)
 })
+
+test("E35 what a page keeps changing by itself is never Claude's", async ({ app }) => {
+  await app.open("/restless")
+  // Long enough for every kind of change to show its rhythm.
+  await app.page.waitForTimeout(4000)
+  const from = await app.page.evaluate(() => performance.now())
+  // An operation is open, which is when a wrong label would be possible.
+  const call = { id: randomUUID(), file: "app/restless/page.tsx", tool: "Write" as const }
+  await app.hook({ ...call, phase: "PreToolUse" })
+  await app.hook({ ...call, phase: "PostToolUse" })
+  await app.page.waitForTimeout(3000)
+  const samples = (await app.samples()).filter((sample) => sample.t >= from)
+  expect(count(samples, (s) => s.tag || s.pointer || s.outline)).toBe(0)
+})
