@@ -1,0 +1,148 @@
+{
+  "id": "css",
+  "route": "/styles",
+  "target": "main *",
+  "recordedWith": {
+    "exit": 0,
+    "seconds": 22,
+    "tools": ["Glob", "Grep", "Read", "Glob", "Read", "Edit"],
+    "filesChanged": ["app/styles/card.module.css"],
+    "namedCue": true,
+    "anyCue": true
+  },
+  "items": [
+    { "t": 2148, "type": "hook", "payload": { "hook_event_name": "UserPromptSubmit" } },
+    {
+      "t": 3912,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Glob",
+        "tool_use_id": "toolu_01QzrGaZwJxpKm2JN1aApjc8",
+        "tool_input": {}
+      }
+    },
+    {
+      "t": 3955,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Glob",
+        "tool_use_id": "toolu_01QzrGaZwJxpKm2JN1aApjc8",
+        "duration_ms": 43,
+        "tool_input": {}
+      }
+    },
+    {
+      "t": 4767,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Grep",
+        "tool_use_id": "toolu_01SW8Dm858UAxp8Afm4QCtDd",
+        "tool_input": {}
+      }
+    },
+    {
+      "t": 4800,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Grep",
+        "tool_use_id": "toolu_01SW8Dm858UAxp8Afm4QCtDd",
+        "duration_ms": 30,
+        "tool_input": {}
+      }
+    },
+    {
+      "t": 6805,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Read",
+        "tool_use_id": "toolu_01Exp28RLoQucB89rpudW1ux",
+        "tool_input": { "file_path": "$APP/app/styles/card.module.css" }
+      }
+    },
+    {
+      "t": 6813,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Read",
+        "tool_use_id": "toolu_01Exp28RLoQucB89rpudW1ux",
+        "duration_ms": 2,
+        "tool_input": { "file_path": "$APP/app/styles/card.module.css" }
+      }
+    },
+    {
+      "t": 7060,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Glob",
+        "tool_use_id": "toolu_01NJMfHa7UKRWGBa1T6PRW3D",
+        "tool_input": {}
+      }
+    },
+    {
+      "t": 7077,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Glob",
+        "tool_use_id": "toolu_01NJMfHa7UKRWGBa1T6PRW3D",
+        "duration_ms": 13,
+        "tool_input": {}
+      }
+    },
+    {
+      "t": 9596,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Read",
+        "tool_use_id": "toolu_01CvryiRtGZsD6AWjqkuhETd",
+        "tool_input": { "file_path": "$APP/app/styles/page.tsx" }
+      }
+    },
+    {
+      "t": 9607,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Read",
+        "tool_use_id": "toolu_01CvryiRtGZsD6AWjqkuhETd",
+        "duration_ms": 1,
+        "tool_input": { "file_path": "$APP/app/styles/page.tsx" }
+      }
+    },
+    {
+      "t": 12997,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Edit",
+        "tool_use_id": "toolu_01TX5MUUq5dZAFBcRiFJraCi",
+        "tool_input": { "file_path": "$APP/app/styles/card.module.css" }
+      }
+    },
+    {
+      "t": 13009,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Edit",
+        "tool_use_id": "toolu_01TX5MUUq5dZAFBcRiFJraCi",
+        "duration_ms": 2,
+        "tool_input": { "file_path": "$APP/app/styles/card.module.css" }
+      }
+    },
+    {
+      "t": 13028,
+      "type": "file",
+      "path": "app/styles/card.module.css",
+      "content": ".title {\n  color: #15803d;\n  font-size: 28px;\n}\n"
+    }
+  ]
+}

@@ -1,4 +1,12 @@
-import { parseServerMessage, type ClientMessage, type EventV1 } from "../shared/protocol"
+import { parseServerMessage, type ClientMessage, type Notice, type Owner } from "../shared/protocol"
+
+export type Handlers = {
+  state(state: ConnectionState): void
+  /** The key for fingerprints. Sent once per connection, before any change. */
+  salt(salt: string): void
+  change(notice: Notice, replayed: boolean): void
+  owner(seq: number, owner: Owner): void
+}
 
 export type ConnectionState = "connected" | "reconnecting" | "offline"
 
@@ -15,21 +23,43 @@ export class Connection {
   constructor(
     private port: string,
     private run: string,
-    private onState: (state: ConnectionState) => void,
-    private onEvent: (event: EventV1) => void,
+    private on: Handlers,
   ) {
     const { signal } = this.listeners
-    document.addEventListener("visibilitychange", () => this.announce(), { signal })
-    window.addEventListener("focus", () => this.announce(), { signal })
     window.addEventListener("pagehide", () => this.socket?.close(), { signal })
     window.addEventListener("pageshow", (event) => event.persisted && this.open(), { signal })
     this.open()
   }
 
+  /**
+   * The last change this page has dealt with. It outlives a reload, so that a page reloaded
+   * by an edit is told about that edit again.
+   */
+  private get key() {
+    return `hotpaint:seen:${this.run}`
+  }
+
+  private lastSeen(): number | null {
+    try {
+      const value = sessionStorage.getItem(this.key)
+      return value === null ? null : Number(value)
+    } catch {
+      return null
+    }
+  }
+
+  seen(seq: number) {
+    try {
+      if (seq > (this.lastSeen() ?? -1)) sessionStorage.setItem(this.key, String(seq))
+    } catch {
+      // Without storage a reload forgets, and the edit before it is not pointed out.
+    }
+  }
+
   private open() {
     clearTimeout(this.timer)
     if (this.stopped || (this.socket && this.socket.readyState <= WebSocket.OPEN)) return
-    this.onState("reconnecting")
+    this.on.state("reconnecting")
     let socket: WebSocket
     try {
       socket = new WebSocket(
@@ -37,7 +67,7 @@ export class Connection {
       )
     } catch {
       this.stopped = true
-      return this.onState("offline")
+      return this.on.state("offline")
     }
     this.socket = socket
     socket.onmessage = ({ data }) => {
@@ -46,26 +76,22 @@ export class Connection {
       if (message.type === "hello") {
         if (message.run !== this.run) return socket.close()
         this.attempts = 0
-        this.onState("connected")
-        this.announce()
-      } else if (message.event.run === this.run) this.onEvent(message.event)
+        this.on.salt(message.salt)
+        this.on.state("connected")
+        // A page that has never seen a change starts from now and gets no history.
+        const since: ClientMessage = { type: "since", seq: this.lastSeen() ?? message.seq }
+        this.seen(since.seq)
+        socket.send(JSON.stringify(since))
+      } else if (message.type === "change") this.on.change(message.notice, message.replayed)
+      else this.on.owner(message.seq, message.owner)
     }
     socket.onclose = () => {
       if (this.stopped || socket !== this.socket) return
       this.socket = null
-      if (++this.attempts >= MAX_ATTEMPTS) return this.onState("offline")
-      this.onState("reconnecting")
+      if (++this.attempts >= MAX_ATTEMPTS) return this.on.state("offline")
+      this.on.state("reconnecting")
       this.timer = window.setTimeout(() => this.open(), Math.min(250 * 2 ** this.attempts, 8000))
     }
-  }
-
-  private announce() {
-    if (this.socket?.readyState !== WebSocket.OPEN) return
-    const message: ClientMessage = {
-      type: "active",
-      visible: document.visibilityState === "visible",
-    }
-    this.socket.send(JSON.stringify(message))
   }
 
   close() {

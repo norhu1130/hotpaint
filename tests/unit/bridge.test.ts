@@ -11,7 +11,8 @@ import {
   removeDiscovery,
   writeDiscovery,
 } from "../../src/server/discovery"
-import type { EventV1 } from "../../src/shared/protocol"
+import { fingerprint, type HookV2, type Notice } from "../../src/shared/protocol"
+import type { FileChange } from "../../src/server/watch"
 
 let bridge: Bridge
 const opened: WebSocket[] = []
@@ -21,16 +22,15 @@ afterEach(async () => {
   await bridge.close()
 })
 
-const event = (over: Partial<EventV1> = {}): EventV1 => ({
-  v: 1,
+const hook = (over: Partial<HookV2> = {}): HookV2 => ({
+  v: 2,
   run: bridge.run,
   session: "s",
   op: "o",
   phase: "prepare",
   agent: "claude",
-  tool: "Edit",
-  fileKey: "f",
-  at: 1,
+  tool: "Bash",
+  at: Date.now(),
   ...over,
 })
 const post = async (body: string, token = bridge.token) =>
@@ -41,18 +41,27 @@ const post = async (body: string, token = bridge.token) =>
       headers: { authorization: `Bearer ${token}` },
     })
   ).status
+const change = (over: Partial<FileChange> = {}): FileChange => ({
+  file: "app/Hero.tsx",
+  at: Date.now(),
+  kind: "markup",
+  removed: ["t:Old words"],
+  added: ["t:New words"],
+  ...over,
+})
 
+type Message = { type: string; notice?: Notice; seq?: number; owner?: string; salt?: string }
 function tab(origin?: string, run = bridge.run) {
   const socket = new WebSocket(`ws://127.0.0.1:${bridge.port}/v1/live?run=${run}`, { origin })
   opened.push(socket)
-  const messages: { type: string; event?: EventV1 }[] = []
+  const messages: Message[] = []
   socket.on("message", (data) => messages.push(JSON.parse(String(data))))
   const ready = new Promise<boolean>((resolve) => {
     socket.once("message", () => resolve(true))
     socket.once("error", () => resolve(false))
   })
-  const active = (visible: boolean) => socket.send(JSON.stringify({ type: "active", visible }))
-  return { socket, messages, ready, active }
+  const since = (seq: number) => socket.send(JSON.stringify({ type: "since", seq }))
+  return { socket, messages, ready, since }
 }
 /** Frames are ordered per socket, so a ping round trip proves earlier ones were handled. */
 const flush = (socket: WebSocket) =>
@@ -60,15 +69,15 @@ const flush = (socket: WebSocket) =>
     socket.once("pong", () => resolve())
     socket.ping()
   })
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-test("events need the capability, a valid body and the current run", async () => {
-  const body = JSON.stringify(event())
-  expect(await post(body, "wrong")).toBe(401)
+test("hooks need the capability, a valid body and the current run", async () => {
+  expect(await post(JSON.stringify(hook()), "wrong")).toBe(401)
   expect(await post("{")).toBe(400)
-  expect(await post(JSON.stringify({ ...event(), extra: 1 }))).toBe(400)
-  expect(await post(JSON.stringify(event({ run: "other" })))).toBe(409)
+  expect(await post(JSON.stringify({ ...hook(), source: "x" }))).toBe(400)
+  expect(await post(JSON.stringify(hook({ run: "other" })))).toBe(409)
   expect(await post("x".repeat(9000))).toBe(413)
-  expect(await post(body)).toBe(202)
+  expect(await post(JSON.stringify(hook()))).toBe(202)
 })
 
 test("tabs need the exact origin and run", async () => {
@@ -77,39 +86,77 @@ test("tabs need the exact origin and run", async () => {
   expect(await tab("http://localhost:3000").ready).toBe(true)
   expect(await tab("http://127.0.0.1:3000").ready).toBe(true)
   expect(await tab("http://localhost:3001").ready).toBe(false)
-  expect(await tab("https://localhost:3000").ready).toBe(false)
-  expect(await tab("http://evil.test").ready).toBe(false)
+  expect(await tab("http://evil.example").ready).toBe(false)
   expect(await tab(undefined).ready).toBe(false)
-  expect(await tab("http://localhost:3000", "other").ready).toBe(false)
+  expect(await tab("http://localhost:3000", "old").ready).toBe(false)
 })
 
-test("only the most recently active visible tab receives events", async () => {
+test("a file change reaches every tab as fingerprints, never as text", async () => {
   bridge.setAppPort(3000)
   const [a, b] = [tab("http://localhost:3000"), tab("http://localhost:3000")]
   await Promise.all([a.ready, b.ready])
-  a.active(true)
-  await flush(a.socket)
-  b.active(true)
-  await flush(b.socket)
-  await post(JSON.stringify(event()))
+  const salt = a.messages[0]!.salt!
+  bridge.publish(change())
   await Promise.all([flush(a.socket), flush(b.socket)])
-  expect(a.messages.map((m) => m.type)).toEqual(["hello"])
-  expect(b.messages.map((m) => m.type)).toEqual(["hello", "event"])
-  b.active(false)
+  for (const { messages } of [a, b]) {
+    expect(messages.map((m) => m.type)).toEqual(["hello", "change"])
+    expect(messages[1]!.notice).toMatchObject({
+      seq: 1,
+      kind: "markup",
+      owner: null,
+      removed: [fingerprint(salt, "t:Old words")],
+      added: [fingerprint(salt, "t:New words")],
+    })
+    expect(JSON.stringify(messages)).not.toMatch(/words|Hero/)
+  }
+})
+
+test("the owner is Claude when a tool ran at that time, and the developer otherwise", async () => {
+  bridge.setAppPort(3000)
+  const a = tab("http://localhost:3000")
+  await a.ready
+  // Nobody claims it: after a short wait it is the developer's own save.
+  bridge.publish(change())
+  await wait(750)
+  await flush(a.socket)
+  expect(a.messages.slice(1)).toMatchObject([
+    { type: "change", notice: { seq: 1, owner: null } },
+    { type: "owner", seq: 1, owner: "user" },
+  ])
+  // The hook of a tool arrives a moment after the file it wrote.
+  bridge.publish(change())
+  await post(JSON.stringify(hook({ op: "late" })))
+  await flush(a.socket)
+  expect(a.messages.slice(3)).toMatchObject([
+    { type: "change", notice: { seq: 2, owner: null } },
+    { type: "owner", seq: 2, owner: "claude" },
+  ])
+  // A tool that is already running owns the change at once.
+  bridge.publish(change())
+  await flush(a.socket)
+  expect(a.messages.at(-1)).toMatchObject({ type: "change", notice: { seq: 3, owner: "claude" } })
+})
+
+test("a tab that was away is told what it missed, and a new tab gets no history", async () => {
+  bridge.setAppPort(3000)
+  await post(JSON.stringify(hook()))
+  bridge.publish(change())
+  bridge.publish(change({ file: "app/page.tsx" }))
+  const a = tab("http://localhost:3000")
+  await a.ready
+  expect(a.messages[0]).toMatchObject({ type: "hello", seq: 2 })
+  // A new page asks from the present.
+  a.since(2)
+  await flush(a.socket)
+  expect(a.messages).toHaveLength(1)
+  // A page that was reloaded by the first edit asks from before it.
+  a.since(0)
   a.socket.send("garbage")
-  await Promise.all([flush(a.socket), flush(b.socket)])
-  expect(await post(JSON.stringify(event({ op: "p" })))).toBe(202)
-  await Promise.all([flush(a.socket), flush(b.socket)])
-  expect(b.messages).toHaveLength(2)
-  // The tab that was in front before is still visible and takes over.
-  expect(a.messages.map((m) => m.type)).toEqual(["hello", "event"])
-  // With every tab hidden, the one used last still hears what happens meanwhile.
-  a.active(false)
   await flush(a.socket)
-  await post(JSON.stringify(event({ op: "q" })))
-  await Promise.all([flush(a.socket), flush(b.socket)])
-  expect(a.messages).toHaveLength(3)
-  expect(b.messages).toHaveLength(2)
+  expect(a.messages.slice(1)).toMatchObject([
+    { type: "change", replayed: true, notice: { seq: 1, owner: "claude" } },
+    { type: "change", replayed: true, notice: { seq: 2, owner: "claude" } },
+  ])
 })
 
 test("discovery is private, exclusive and removed only by its own run", async () => {

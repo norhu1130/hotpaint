@@ -163,6 +163,11 @@ export class Registry {
     this.candidates = found
   }
 
+  /** uid of an element that has been read before. */
+  find(element: Element): string | undefined {
+    return this.uids.get(element)
+  }
+
   node(uid: string): Element | undefined {
     if (uid === PAGE_UID) return document.body
     const element = this.nodes.get(uid)?.deref()

@@ -25,12 +25,8 @@ async function main() {
   for (const root of [process.env.CLAUDE_PROJECT_DIR, process.cwd()]) {
     const discovery = root ? readDiscovery(root) : null
     if (!root || !discovery) continue
-    const event = reduceHook(payload, {
-      root,
-      ...discovery,
-      now: Date.now(),
-      startedAt: performance.timeOrigin,
-    })
+    // The time this process began is the closest it gets to when the tool began or ended.
+    const event = reduceHook(payload, { root, ...discovery, now: performance.timeOrigin })
     if (event) await deliver(discovery.port, discovery.token, JSON.stringify(event))
     return
   }

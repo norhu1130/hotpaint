@@ -1,0 +1,68 @@
+{
+  "id": "sed",
+  "route": "/",
+  "target": "button",
+  "recordedWith": {
+    "exit": 0,
+    "seconds": 18,
+    "tools": ["Bash", "Bash"],
+    "filesChanged": ["app/.!57437!Hero.tsx", "app/Hero.tsx"],
+    "namedCue": true,
+    "anyCue": true
+  },
+  "items": [
+    { "t": 1386, "type": "hook", "payload": { "hook_event_name": "UserPromptSubmit" } },
+    {
+      "t": 6104,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_use_id": "toolu_01G4WnSmWoNtrdfKu2jvheQP",
+        "tool_input": { "command": "grep -n 'Get started' app/Hero.tsx" }
+      }
+    },
+    {
+      "t": 6335,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_use_id": "toolu_01G4WnSmWoNtrdfKu2jvheQP",
+        "duration_ms": 229,
+        "tool_input": { "command": "grep -n 'Get started' app/Hero.tsx" }
+      }
+    },
+    {
+      "t": 8803,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_use_id": "toolu_01JBGpYysBZ5tDeRm5kYmpb3",
+        "tool_input": {
+          "command": "sed -i '' 's/Get started/시작하기/' app/Hero.tsx && sed -n '26,33p' app/Hero.tsx && npx tsc --noEmit; echo \"tsc exit: $?\""
+        }
+      }
+    },
+    {
+      "t": 8806,
+      "type": "file",
+      "path": "app/Hero.tsx",
+      "content": "\"use client\"\n\nimport { useState } from \"react\"\n\nexport default function Hero() {\n  const [count, setCount] = useState(0)\n  return (\n    <section\n      style={{\n        maxWidth: 860,\n        margin: \"80px auto\",\n        padding: 24,\n        background: \"#fff\",\n        color: \"#17171a\",\n      }}\n    >\n      <h1 style={{ fontSize: 40 }}>Build faster</h1>\n      <p>Ship a small improvement today.</p>\n      <div style={{ display: \"flex\", justifyContent: \"flex-start\" }}>\n        <button\n          type=\"button\"\n          onClick={() => setCount((n) => n + 1)}\n          style={{\n            backgroundColor: \"#171717\",\n            color: \"white\",\n            padding: \"12px 20px\",\n            borderRadius: 10,\n          }}\n        >\n          시작하기\n        </button>\n      </div>\n      <output aria-label=\"Clicks\">{count}</output>\n    </section>\n  )\n}\n"
+    },
+    {
+      "t": 9909,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_use_id": "toolu_01JBGpYysBZ5tDeRm5kYmpb3",
+        "duration_ms": 1095,
+        "tool_input": {
+          "command": "sed -i '' 's/Get started/시작하기/' app/Hero.tsx && sed -n '26,33p' app/Hero.tsx && npx tsc --noEmit; echo \"tsc exit: $?\""
+        }
+      }
+    }
+  ]
+}

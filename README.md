@@ -21,12 +21,12 @@ Add `--dry-run` to see every change first. Open the URL that Next.js prints. A s
 
 `init` does four things and prints them as a diff:
 
-| Change                                            | Where                                |
-| ------------------------------------------------- | ------------------------------------ |
-| Adds the dev dependency                           | `package.json`                       |
-| Puts `hotpaint dev --` before `next dev`          | `package.json`                       |
-| Adds a marked, development-only import            | `instrumentation-client.ts` or `.js` |
-| Adds three project hooks for Edit, Write and Bash | `.claude/settings.local.json`        |
+| Change                                                                           | Where                                |
+| -------------------------------------------------------------------------------- | ------------------------------------ |
+| Adds the dev dependency                                                          | `package.json`                       |
+| Puts `hotpaint dev --` before `next dev`                                         | `package.json`                       |
+| Adds a marked, development-only import                                           | `instrumentation-client.ts` or `.js` |
+| Adds four project hooks, for every tool that can write and for the end of a turn | `.claude/settings.local.json`        |
 
 Running `init` again changes nothing. If your setup is not supported, it stops before writing and prints manual steps.
 
@@ -59,7 +59,11 @@ This undoes only what `init` added. If you edited one of those parts, it is left
 
 Everything stays on your machine. There is no telemetry.
 
-The hook reads Claude Code's Edit, Write and Bash events and passes on only this: a phase, the tool name, a time, how long a shell command ran, and scrambled identifiers for the session, operation and file. For an Edit that replaces a single piece of visible text, it also passes that old text (200 characters at most) so the right element can be found. A shell command counts only if it names a UI file and changed it. New text, file contents, commands, prompts and file paths are never passed on. Events go to a server on `127.0.0.1`. Sending one requires a private key. The server passes them on only to a page that presents your app's origin and the identifier of the current run. Both are also available to other programs on your machine, so a local program could read these events. Nothing is saved.
+Hotpaint watches the UI files of your project for changes, which is how it notices an edit whatever tool made it. It keeps their contents in memory to see what changed. The contents stay in that process.
+
+The hook tells it when a tool of Claude Code begins and ends, so that a change can be told from one of your own. It passes on only this: a phase, the tool name, a time, how long the tool ran, and scrambled identifiers for the session, the tool call and, for a tool that names one, the file. Commands, file contents, prompts and file paths are never passed on.
+
+The page receives fingerprints of the texts and class names that changed, never the text. It compares them with what it sees change. A fingerprint of a short text can be guessed by trying candidates. Hooks reach the server on `127.0.0.1` only with a private key. The server sends changes only to a page that presents your app's origin and the identifier of the current run. Both are also available to other programs on your machine, so a local program could read these fingerprints. Nothing is saved.
 
 Production builds contain no Hotpaint code.
 
@@ -84,10 +88,10 @@ Known limits:
 - Form fields, editable text and live regions are never read or animated.
 - Text that wraps, contains nested elements, or uses joined scripts such as Arabic gets an outline instead of typing.
 - Elements on images, gradients or translucent backgrounds move as an outline, without a copy.
-- Edits made by a shell command are missed when the command does not name the file, or keeps running for more than 30 seconds after the edit. A command reports only when it ends, so its edit gets a still outline at that moment and is not replayed.
-- While the browser tab is hidden, for example behind the terminal, nothing is animated. When you come back, the places Claude changed meanwhile get a still outline. Changes the app made by itself in that time can be among them.
-- When one edit changes more than six places, such as a redesign of the whole page, six of them get an outline without a name.
-- One edit can be shown in up to six places. Larger ones get a plain outline on a few of them.
+- Whose an edit is follows from time: a file that changes while a tool of Claude runs is Claude's. If you save a file by hand during a shell command of Claude, your change is shown as Claude's. A command that Claude leaves running in the background is not covered, and what it writes later counts as yours.
+- Two edits of one file less than about a tenth of a second apart are seen as one.
+- While the browser tab is hidden, for example behind the terminal, nothing is animated. When you come back, the places Claude changed meanwhile get a still outline. After a full reload only places with new text can be found.
+- One edit is shown in up to six places. Elements that were rewritten come first. Elements that only moved because of them are not shown.
 - A number that changed by itself in the last three seconds is treated as a counter and skipped.
 - Anything that changed four times in ten seconds, or three times in a minute, without Claude is treated as the page's own activity and skipped until it rests. This covers text, images, colors, positions and elements that come and go. Changes you make by hand count too, so an edit by Claude right after three quick ones of your own can be missed. Until that rhythm has been seen, such a change can still get Claude's name.
 - Added and removed elements get an outline only while an edit of Claude is being shown.
@@ -95,13 +99,14 @@ Known limits:
 - Gradients, filters, masks and similar paint cannot be redrawn in their old state. They get a line that sweeps across the element, which can also happen when the element looks the same as before.
 - `picture`, `ruby` and the `html` element are not followed. Everything inside an `svg` counts as one drawing.
 - If Claude makes a change while you are clicking, typing or scrolling, it may be skipped.
-- A change the page makes by itself within about 3.5 seconds of a Claude edit, such as data that finishes loading, can be shown with Claude's name.
+- A change the page makes by itself within about 3.5 seconds of a Claude edit, such as data that finishes loading, can be shown with Claude's name when the edit itself left no trace on the page.
+- An edit whose effect has no word in common with the source, such as changed logic, is found by what looks different.
 
 ## Troubleshooting
 
 **The button says "DOM only".** Start the app with `npm run dev`, not `npx next dev`. Check that the dev script begins with `hotpaint dev --`.
 
-**Connected, but Claude's edits are not shown.** Start Claude Code in the app's own folder. Run `/hooks` there to check that the Hotpaint entries are listed, and restart the session if they are not. Hooks do not run when `disableAllHooks` is set.
+**Connected, but Claude's edits are not shown.** Hover over the Hotpaint button. It lists the last decisions, such as "markup file changed, owner user" or "the page did not change". The full list is `document.querySelector("hotpaint-overlay").trail` in the browser console. If an edit of Claude is listed with the owner "user", the hooks are not running: start Claude Code in the app's own folder. Run `/hooks` there to check that the Hotpaint entries are listed, and restart the session if they are not. Hooks do not run when `disableAllHooks` is set.
 
 **"Hotpaint is already running for this project."** Another dev server for this folder is still open. Stop it first.
 
@@ -115,6 +120,6 @@ npm test
 npm run test:e2e
 ```
 
-The browser tests pack the real tarball, install it into disposable copies of `playground/next-app`, and edit source files on disk. Set `HOTPAINT_BROWSER=chrome` to use installed Chrome. Their Claude events are synthetic; `node scripts/live-check.mjs` is the check with a real Claude Code session.
+The browser tests pack the real tarball, install it into disposable copies of `playground/next-app`, and edit source files on disk. `tests/traces` holds sessions of Claude Code as they really went, recorded with `node scripts/record-live.mjs`, and `tests/e2e/traces.spec.ts` replays them. Set `HOTPAINT_BROWSER=chrome` to use installed Chrome. Their Claude events are synthetic; `node scripts/record-live.mjs --check` runs real Claude Code sessions against the current build, and `--check --hidden` does so with the tab hidden meanwhile.
 
 Specifications live in `docs/`. Start with `docs/PROGRESS.md` for results and open items, and `docs/TASKS.md` for the task ledger. `docs/COVERAGE.md` lists which HTML elements and CSS properties are noticed; regenerate it with `node scripts/coverage.mjs`.

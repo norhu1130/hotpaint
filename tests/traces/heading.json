@@ -1,0 +1,85 @@
+{
+  "id": "heading",
+  "route": "/",
+  "target": "h1",
+  "recordedWith": {
+    "exit": 0,
+    "seconds": 18,
+    "tools": ["Grep", "Edit", "Bash"],
+    "filesChanged": ["app/Hero.tsx"],
+    "namedCue": true,
+    "anyCue": true
+  },
+  "items": [
+    { "t": 2230, "type": "hook", "payload": { "hook_event_name": "UserPromptSubmit" } },
+    {
+      "t": 5221,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Grep",
+        "tool_use_id": "toolu_01TnSDrgdeyhwcSFbht3vPYt",
+        "tool_input": {}
+      }
+    },
+    {
+      "t": 5319,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Grep",
+        "tool_use_id": "toolu_01TnSDrgdeyhwcSFbht3vPYt",
+        "duration_ms": 102,
+        "tool_input": {}
+      }
+    },
+    {
+      "t": 7742,
+      "type": "file",
+      "path": "app/Hero.tsx",
+      "content": "\"use client\"\n\nimport { useState } from \"react\"\n\nexport default function Hero() {\n  const [count, setCount] = useState(0)\n  return (\n    <section\n      style={{\n        maxWidth: 860,\n        margin: \"80px auto\",\n        padding: 24,\n        background: \"#fff\",\n        color: \"#17171a\",\n      }}\n    >\n      <h1 style={{ fontSize: 40 }}>더 빠르게 만들기</h1>\n      <p>Ship a small improvement today.</p>\n      <div style={{ display: \"flex\", justifyContent: \"flex-start\" }}>\n        <button\n          type=\"button\"\n          onClick={() => setCount((n) => n + 1)}\n          style={{\n            backgroundColor: \"#171717\",\n            color: \"white\",\n            padding: \"12px 20px\",\n            borderRadius: 10,\n          }}\n        >\n          Get started\n        </button>\n      </div>\n      <output aria-label=\"Clicks\">{count}</output>\n    </section>\n  )\n}\n"
+    },
+    {
+      "t": 7761,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Edit",
+        "tool_use_id": "toolu_01QLuHbRwLkxhHgj9KpxhHUA",
+        "tool_input": { "file_path": "$APP/app/Hero.tsx" }
+      }
+    },
+    {
+      "t": 7774,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Edit",
+        "tool_use_id": "toolu_01QLuHbRwLkxhHgj9KpxhHUA",
+        "duration_ms": 4,
+        "tool_input": { "file_path": "$APP/app/Hero.tsx" }
+      }
+    },
+    {
+      "t": 8756,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_use_id": "toolu_014TKb2XDKf7KxoGdXNX15qw",
+        "tool_input": { "command": "cat package.json | head -30 && ls -a | head -30" }
+      }
+    },
+    {
+      "t": 8993,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_use_id": "toolu_014TKb2XDKf7KxoGdXNX15qw",
+        "duration_ms": 241,
+        "tool_input": { "command": "cat package.json | head -30 && ls -a | head -30" }
+      }
+    }
+  ]
+}

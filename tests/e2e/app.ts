@@ -1,8 +1,8 @@
 import { test as base, expect, type Page } from "@playwright/test"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { copyApp, hotpaintDev, mustRun, TEMPLATE, WORK, type Server } from "./consumer"
 
 type Box = { x: number; y: number; width: number; height: number }
@@ -34,6 +34,10 @@ export type Sample = {
   proxyBorder: string | null
 }
 type Phase = "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
+export type TraceItem =
+  | { t: number; type: "file"; path: string; content: string | null }
+  | { t: number; type: "hook"; payload: Record<string, unknown> }
+
 export type Payload = {
   phase: Phase
   id: string
@@ -97,7 +101,7 @@ function record() {
 }
 
 export class App {
-  private originals = new Map<string, string>()
+  private originals = new Map<string, string | null>()
   constructor(
     readonly dir: string,
     readonly server: Server,
@@ -137,8 +141,59 @@ export class App {
   }
 
   restore() {
-    for (const [path, text] of this.originals) writeFileSync(path, text)
+    for (const [path, text] of this.originals)
+      if (text === null) rmSync(path, { force: true })
+      else writeFileSync(path, text)
     this.originals.clear()
+  }
+
+  /**
+   * Play back a recorded session of Claude Code: the same hook events and the same file
+   * contents in the same order and rhythm. Long pauses, where Claude was thinking, are cut.
+   */
+  async replay(items: TraceItem[]) {
+    const hooks: Promise<unknown>[] = []
+    // Every real session has identifiers of its own.
+    const run = randomUUID()
+    let last = items[0]?.t ?? 0
+    for (const item of items) {
+      await this.page.waitForTimeout(Math.min(item.t - last, 1500))
+      last = item.t
+      if (item.type === "file") {
+        const path = join(this.dir, item.path)
+        if (!this.originals.has(path))
+          this.originals.set(path, existsSync(path) ? readFileSync(path, "utf8") : null)
+        if (item.content === null) rmSync(path, { force: true })
+        else {
+          mkdirSync(dirname(path), { recursive: true })
+          writeFileSync(path, item.content)
+        }
+      } else {
+        const payload = JSON.parse(
+          JSON.stringify(item.payload).split("$APP").join(JSON.stringify(this.dir).slice(1, -1)),
+        ) as object
+        const id = (payload as { tool_use_id?: string }).tool_use_id
+        hooks.push(
+          this.raw({
+            session_id: run,
+            cwd: this.dir,
+            ...payload,
+            ...(id ? { tool_use_id: `${id}-${run}` } : {}),
+          }),
+        )
+      }
+    }
+    await Promise.all(hooks)
+  }
+
+  private raw(payload: object) {
+    const child = spawn(process.execPath, [join(this.dir, "node_modules/hotpaint/dist/hook.cjs")], {
+      cwd: this.dir,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: this.dir },
+      stdio: ["pipe", "ignore", "ignore"],
+    })
+    child.stdin.end(JSON.stringify(payload))
+    return new Promise<number | null>((resolve) => child.once("close", resolve))
   }
 
   /** Run the installed hook binary with a synthetic Claude Code payload on stdin. */
@@ -159,7 +214,8 @@ export class App {
     await this.send("PostToolUse", id, "Bash", { command }, performance.now() - started)
   }
 
-  private send(phase: Phase, id: string, tool: string, input: object, duration?: number) {
+  /** One hook event of Claude Code, through the installed hook binary. */
+  send(phase: Phase | "Stop", id = "", tool = "", input: object = {}, duration?: number) {
     const child = spawn(process.execPath, [join(this.dir, "node_modules/hotpaint/dist/hook.cjs")], {
       cwd: this.dir,
       env: { ...process.env, CLAUDE_PROJECT_DIR: this.dir },
@@ -170,9 +226,7 @@ export class App {
         session_id: "synthetic",
         cwd: this.dir,
         hook_event_name: phase,
-        tool_name: tool,
-        tool_use_id: id,
-        tool_input: input,
+        ...(phase === "Stop" ? {} : { tool_name: tool, tool_use_id: id, tool_input: input }),
         ...(duration === undefined ? {} : { duration_ms: Math.round(duration) }),
       }),
     )
@@ -186,6 +240,14 @@ export class App {
     this.write(file, [from, to])
     await this.hook({ ...call, phase: "PostToolUse" })
     return call
+  }
+
+  /** The decisions Hotpaint made, one line each. */
+  trail(): Promise<string[]> {
+    return this.page.evaluate(
+      () =>
+        (document.querySelector("hotpaint-overlay") as unknown as { trail?: string[] }).trail ?? [],
+    )
   }
 
   samples(): Promise<Sample[]> {

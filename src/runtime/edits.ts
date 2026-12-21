@@ -1,0 +1,117 @@
+import { fingerprint, textToken, type Notice, type Owner } from "../shared/protocol"
+import type { TargetChange } from "./types"
+
+/** How long a file change waits for the page to follow. */
+export const RENDER_WINDOW = 3500
+/** How long a page change waits for the notice of its file change. */
+export const LATE_WINDOW = 1000
+export const MAX_FOCAL = 6
+
+/**
+ * How well a page change is tied to an edit.
+ * explained: the page changed in the very words or class names that changed in the source.
+ * direct: the element itself was rewritten, not merely pushed around by another one.
+ * visual: it looks different after the edit, and nothing more is known.
+ */
+export type Level = "explained" | "direct" | "visual"
+const RANK: Record<Level, number> = { visual: 0, direct: 1, explained: 2 }
+
+export type Edit = {
+  seq: number
+  owner: Owner | null
+  tokens: Set<string>
+  added: Set<string>
+  receivedAt: number
+  deadline: number
+  /** Best level shown for this edit so far. */
+  shown?: Level
+}
+
+/** File changes that the page has not caught up with yet. */
+export class Edits {
+  private list: Edit[] = []
+
+  add(notice: Notice, now: number): Edit {
+    const edit: Edit = {
+      seq: notice.seq,
+      owner: notice.owner,
+      tokens: new Set([...notice.removed, ...notice.added]),
+      added: new Set(notice.added),
+      receivedAt: now,
+      deadline: now + RENDER_WINDOW,
+    }
+    this.list.push(edit)
+    return edit
+  }
+
+  setOwner(seq: number, owner: Owner) {
+    const edit = this.list.find((candidate) => candidate.seq === seq)
+    if (edit) edit.owner = owner
+  }
+
+  get open(): Edit[] {
+    return this.list
+  }
+
+  /** Remove the edits whose time is up and return them. */
+  expire(now: number): Edit[] {
+    const expired = this.list.filter((edit) => edit.deadline <= now)
+    this.list = this.list.filter((edit) => edit.deadline > now)
+    return expired
+  }
+
+  clear(): Edit[] {
+    const all = this.list
+    this.list = []
+    return all
+  }
+}
+
+export type Choice = { changes: TargetChange[]; level: Level; total: number }
+
+/**
+ * Pick the changes that show what an edit did. The cause is shown and its consequences are
+ * not: a heading with new text, and not the five paragraphs it pushed down.
+ *
+ * `evidence` holds the fingerprints of what was rewritten in each element, and an empty set
+ * for an element that was rewritten in a way that has no fingerprint. `hit` tells whether a
+ * changed style rule applies to an element.
+ */
+export function choose(
+  changes: TargetChange[],
+  edits: Edit[],
+  salt: string,
+  evidence: Map<string, Set<string>>,
+  hit: (uid: string) => boolean,
+  noisy: Set<string>,
+): Choice | null {
+  const tokens = new Set(edits.flatMap((edit) => [...edit.tokens]))
+  const known = (text: string) => text !== "" && tokens.has(fingerprint(salt, textToken(text)))
+  const levelOf = (change: TargetChange): Level => {
+    const found = evidence.get(change.uid)
+    if (known(change.before.text) || known(change.after.text)) return "explained"
+    if (found && [...found].some((token) => tokens.has(token))) return "explained"
+    if (hit(change.uid)) return "explained"
+    const rewritten = change.actions.some(
+      (action) => action.kind === "text" || action.kind === "appear" || action.kind === "leave",
+    )
+    return found || rewritten ? "direct" : "visual"
+  }
+  const levels = new Map(changes.map((change) => [change, levelOf(change)]))
+  // What the page keeps changing by itself is no evidence, unless the source says the same.
+  const usable = changes.filter(
+    (change) => levels.get(change) === "explained" || !noisy.has(change.uid),
+  )
+  const best = (["explained", "direct", "visual"] as const).find((level) =>
+    usable.some((change) => levels.get(change) === level),
+  )
+  if (!best) return null
+  // An edit that already showed its cause does not also get a guess.
+  const shown = edits.some((edit) => edit.shown !== undefined)
+  if (best === "visual" && shown) return null
+  // Rewritten elements are causes with or without a matching word. The rest only follows.
+  const picked = usable
+    .filter((change) => (best === "visual" ? true : levels.get(change) !== "visual"))
+    .sort((a, b) => RANK[levels.get(b)!] - RANK[levels.get(a)!])
+  return { changes: picked.slice(0, MAX_FOCAL), level: best, total: picked.length }
+}

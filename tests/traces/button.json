@@ -1,0 +1,133 @@
+{
+  "id": "button",
+  "route": "/",
+  "target": "button",
+  "recordedWith": {
+    "exit": 0,
+    "seconds": 22,
+    "tools": ["Grep", "Read", "Bash", "Edit", "Edit"],
+    "filesChanged": ["app/Hero.tsx"],
+    "namedCue": true,
+    "anyCue": true
+  },
+  "items": [
+    { "t": 1686, "type": "hook", "payload": { "hook_event_name": "UserPromptSubmit" } },
+    {
+      "t": 4137,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Grep",
+        "tool_use_id": "toolu_01R4KGbitvCMNfdtMmxgFaVg",
+        "tool_input": {}
+      }
+    },
+    {
+      "t": 4176,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Grep",
+        "tool_use_id": "toolu_01R4KGbitvCMNfdtMmxgFaVg",
+        "duration_ms": 36,
+        "tool_input": {}
+      }
+    },
+    {
+      "t": 6314,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Read",
+        "tool_use_id": "toolu_01QWh8KAvWZyQktttJbWcrXx",
+        "tool_input": { "file_path": "$APP/app/Hero.tsx" }
+      }
+    },
+    {
+      "t": 6324,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Read",
+        "tool_use_id": "toolu_01QWh8KAvWZyQktttJbWcrXx",
+        "duration_ms": 3,
+        "tool_input": { "file_path": "$APP/app/Hero.tsx" }
+      }
+    },
+    {
+      "t": 7315,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_use_id": "toolu_01Bw7fCxPDvETCJ274peyVBG",
+        "tool_input": { "command": "ls -a && cat package.json && cat app/globals.css | head -60" }
+      }
+    },
+    {
+      "t": 7509,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_use_id": "toolu_01Bw7fCxPDvETCJ274peyVBG",
+        "duration_ms": 197,
+        "tool_input": { "command": "ls -a && cat package.json && cat app/globals.css | head -60" }
+      }
+    },
+    {
+      "t": 11293,
+      "type": "file",
+      "path": "app/Hero.tsx",
+      "content": "\"use client\"\n\nimport { useState } from \"react\"\n\nexport default function Hero() {\n  const [count, setCount] = useState(0)\n  return (\n    <section\n      style={{\n        maxWidth: 860,\n        margin: \"80px auto\",\n        padding: 24,\n        background: \"#fff\",\n        color: \"#17171a\",\n      }}\n    >\n      <h1 style={{ fontSize: 40 }}>Build faster</h1>\n      <p>Ship a small improvement today.</p>\n      <div style={{ display: \"flex\", justifyContent: \"flex-end\" }}>\n        <button\n          type=\"button\"\n          onClick={() => setCount((n) => n + 1)}\n          style={{\n            backgroundColor: \"#171717\",\n            color: \"white\",\n            padding: \"12px 20px\",\n            borderRadius: 10,\n          }}\n        >\n          Get started\n        </button>\n      </div>\n      <output aria-label=\"Clicks\">{count}</output>\n    </section>\n  )\n}\n"
+    },
+    {
+      "t": 11313,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Edit",
+        "tool_use_id": "toolu_013iCmyTiwcEW9KFF9b2oqx4",
+        "tool_input": { "file_path": "$APP/app/Hero.tsx" }
+      }
+    },
+    {
+      "t": 11325,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Edit",
+        "tool_use_id": "toolu_013iCmyTiwcEW9KFF9b2oqx4",
+        "duration_ms": 2,
+        "tool_input": { "file_path": "$APP/app/Hero.tsx" }
+      }
+    },
+    {
+      "t": 12397,
+      "type": "file",
+      "path": "app/Hero.tsx",
+      "content": "\"use client\"\n\nimport { useState } from \"react\"\n\nexport default function Hero() {\n  const [count, setCount] = useState(0)\n  return (\n    <section\n      style={{\n        maxWidth: 860,\n        margin: \"80px auto\",\n        padding: 24,\n        background: \"#fff\",\n        color: \"#17171a\",\n      }}\n    >\n      <h1 style={{ fontSize: 40 }}>Build faster</h1>\n      <p>Ship a small improvement today.</p>\n      <div style={{ display: \"flex\", justifyContent: \"flex-end\" }}>\n        <button\n          type=\"button\"\n          onClick={() => setCount((n) => n + 1)}\n          style={{\n            backgroundColor: \"#2563eb\",\n            color: \"white\",\n            padding: \"12px 20px\",\n            borderRadius: 10,\n          }}\n        >\n          Get started\n        </button>\n      </div>\n      <output aria-label=\"Clicks\">{count}</output>\n    </section>\n  )\n}\n"
+    },
+    {
+      "t": 12416,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Edit",
+        "tool_use_id": "toolu_01Tw6pxcYu9ui7jwrcDoXKUm",
+        "tool_input": { "file_path": "$APP/app/Hero.tsx" }
+      }
+    },
+    {
+      "t": 12429,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Edit",
+        "tool_use_id": "toolu_01Tw6pxcYu9ui7jwrcDoXKUm",
+        "duration_ms": 2,
+        "tool_input": { "file_path": "$APP/app/Hero.tsx" }
+      }
+    }
+  ]
+}

@@ -70,7 +70,7 @@ export async function dev(root: string, command: string[]): Promise<number> {
 async function openBridge(root: string): Promise<Bridge | null> {
   let bridge: Bridge | null = null
   try {
-    bridge = await startBridge()
+    bridge = await startBridge(root)
     const { run, port, token } = bridge
     const discovery = { v: 1 as const, run, port, token, pid: process.pid }
     if (writeDiscovery(root, discovery)) return bridge

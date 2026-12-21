@@ -83,6 +83,8 @@ export class Stage {
 }
 
 /** The single host element and its layers. Visuals are inert; only the chip takes input. */
+const TRAIL = 60
+
 export class Overlay {
   private host = document.createElement("hotpaint-overlay")
   private chip = document.createElement("button")
@@ -126,6 +128,18 @@ export class Overlay {
   /** React may replace the document after a hydration error, which would drop the host. */
   ensureMounted() {
     if (!this.host.isConnected) document.documentElement.append(this.host)
+  }
+
+  /**
+   * One line per decision, newest last. It answers why a cue did or did not appear, stays
+   * in the page and is read from the chip or as `document.querySelector("hotpaint-overlay").trail`.
+   */
+  note(line: string) {
+    const host = this.host as HTMLElement & { trail?: string[] }
+    const trail = (host.trail ??= [])
+    trail.push(`${new Date().toTimeString().slice(0, 8)} ${line}`)
+    if (trail.length > TRAIL) trail.shift()
+    this.chip.title = trail.slice(-8).join("\n")
   }
 
   setStatus(status: Status) {

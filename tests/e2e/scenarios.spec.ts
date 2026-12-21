@@ -206,22 +206,23 @@ test("E13 duplicated and reordered events play once", async ({ app }) => {
   expect(count(await app.samples(), named)).toBe(1)
 })
 
-test("E14 failures and missing results release the pending cue", async ({ app }) => {
+test("E14 a tool that fails or never ends does not own a later edit by hand", async ({ app }) => {
   await app.open()
+  // A failed edit, and one that was denied and never reported back.
   const failing = { id: randomUUID(), file: HERO, old: H1[0] }
   await app.hook({ ...failing, phase: "PreToolUse" })
-  await expect.poll(async () => (await app.samples()).at(-1)!.outline).not.toBeNull()
   await app.hook({ ...failing, phase: "PostToolUseFailure" })
-  await expect.poll(async () => (await app.samples()).at(-1)!.outline).toBeNull()
-  const missing = { id: randomUUID(), file: HERO, old: H1[0] }
-  await app.hook({ ...missing, phase: "PreToolUse" })
-  await expect.poll(async () => (await app.samples()).at(-1)!.outline).not.toBeNull()
-  await expect.poll(async () => (await app.samples()).at(-1)!.outline).toBeNull()
-  // A human edit afterwards must not inherit the released operation.
+  await app.hook({ id: randomUUID(), file: HERO, old: H1[0], phase: "PreToolUse" })
+  await app.send("PreToolUse", randomUUID(), "Bash", { command: "npm run build" })
+  expect(count(await app.quiet(800), (s) => s.outline || s.tag || s.pointer)).toBe(0)
+  // Claude ends its turn. What the developer saves afterwards is the developer's.
+  await app.send("Stop")
+  await app.page.waitForTimeout(600)
   app.write(HERO, [...H1])
   await expect(app.page.locator("h1")).toHaveText(H1[1])
   await app.quiet(1500)
-  expect(count(await app.samples(), (s) => s.tag || s.pointer)).toBe(0)
+  expect(count(await app.samples(), (s) => s.outline || s.tag || s.pointer)).toBe(0)
+  expect((await app.trail()).join("\n")).toContain("your own edit")
 })
 
 test("E15 the button keeps its state and stays clickable during motion", async ({
@@ -446,6 +447,9 @@ test("E23 Escape clears every pointer of one edit, and separate edits take turns
   await app.page.waitForTimeout(1200)
   const seen = (await app.samples()).length
   await app.edit(file, "Bread tomorrow", "Bread at noon")
+  // Recorded sessions leave about a second between two edits. Closer than the file watcher
+  // can tell apart, they are one change.
+  await app.page.waitForTimeout(600)
   await app.edit(file, "Buns tomorrow", "Buns at noon")
   await expect(app.page.locator("li p").last()).toHaveText("Buns at noon")
   await app.page.waitForFunction((seen) => {

@@ -2,11 +2,16 @@ import { applyEdits, modify, parse, parseTree, type ParseError } from "jsonc-par
 
 /** Text fragments Hotpaint owns inside user files, plus the edits that add and remove them. */
 
-export const HOOK_EVENTS = ["PreToolUse", "PostToolUse", "PostToolUseFailure"] as const
+export const HOOK_EVENTS = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"] as const
 
-/** Shell commands only matter once they have run, so PreToolUse skips them. */
+/**
+ * Any tool can write a file: a shell command, a subagent, an MCP server. Only tools that are
+ * known to read are left out, to save starting a process for each of them.
+ */
+export const HOOK_MATCHER = "^(?!(Read|Glob|Grep|WebFetch|WebSearch|TodoWrite|ToolSearch)$)"
 export const hookEntry = (event: string) => ({
-  matcher: event === "PreToolUse" ? "^(Edit|Write)$" : "^(Edit|Write|Bash)$",
+  // The end of a turn is not about a tool and takes no matcher.
+  ...(event === "Stop" ? {} : { matcher: HOOK_MATCHER }),
   hooks: [
     {
       type: "command",

@@ -46,7 +46,7 @@ describe("hooks", () => {
 `
   test("merge keeps unrelated text and is idempotent", () => {
     const { text, added } = addHooks(existing)
-    expect(added).toHaveLength(3)
+    expect(added).toHaveLength(4)
     expect(text).toContain('"permissions": { "allow": ["Bash(ls)", "Read"] }')
     expect(JSON.parse(text).hooks.PreToolUse).toHaveLength(2)
     expect(addHooks(text)).toMatchObject({ text, added: [] })
