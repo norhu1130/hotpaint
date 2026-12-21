@@ -21,10 +21,16 @@ export function noiseKeys(change: TargetChange): string[] {
 export class Restless {
   private ticks = new Map<string, number[]>()
 
-  record(changes: TargetChange[], now: number) {
+  /**
+   * `following` says that a file was just edited. What changes then follows from the edit,
+   * so it starts no rhythm: an element pushed down by five edits in a row is not a ticker.
+   * A place that already has a rhythm keeps counting.
+   */
+  record(changes: TargetChange[], now: number, following = false) {
     for (const change of changes)
       for (const key of noiseKeys(change)) {
         const ticks = (this.ticks.get(key) ?? []).filter((at) => now - at < SLOW.within)
+        if (following && ticks.length === 0) continue
         // Re-inserting keeps the most recently active places last.
         this.ticks.delete(key)
         this.ticks.set(key, [...ticks, now].slice(-MAX_TICKS))

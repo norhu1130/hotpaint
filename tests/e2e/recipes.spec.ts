@@ -166,6 +166,40 @@ test("E34 a change inside an svg sweeps the whole drawing", async ({ app }) => {
   expect(Math.abs(scan.height - box.height)).toBeLessThan(1)
 })
 
+test("E38 an element pushed around by earlier edits is still shown when it is edited", async ({
+  app,
+}) => {
+  await app.open("/recipes")
+  // Each of these moves the drawing further down without touching it.
+  for (const [from, to] of [
+    [
+      'padding: 8, background: "#eeeeee", width: 240',
+      'padding: 24, background: "#eeeeee", width: 240',
+    ],
+    [
+      'padding: 24, background: "#eeeeee", width: 240',
+      'padding: 40, background: "#eeeeee", width: 240',
+    ],
+    [
+      'padding: 40, background: "#eeeeee", width: 240',
+      'padding: 56, background: "#eeeeee", width: 240',
+    ],
+    [
+      'padding: 56, background: "#eeeeee", width: 240',
+      'padding: 72, background: "#eeeeee", width: 240',
+    ],
+  ] as const) {
+    await app.edit(PAGE, from, to)
+    await app.page.waitForTimeout(2600)
+  }
+  const from = (await app.samples()).length
+  await app.edit(PAGE, 'r="10"', 'r="18"')
+  await app.page.waitForTimeout(2600)
+  const samples = (await app.samples()).slice(from)
+  expect(count(samples, named)).toBe(1)
+  expect(samples.some((s) => s.scan)).toBe(true)
+})
+
 test("E35 what a page keeps changing by itself is never Claude's", async ({ app }) => {
   await app.open("/restless")
   // Long enough for every kind of change to show its rhythm.

@@ -111,7 +111,8 @@ function plan(root: string) {
     throw manual(`${SETTINGS} is not valid JSON.`)
   const hooks = addHooks(settingsText ?? "")
   if (hooks.conflict) throw manual(`${SETTINGS} has hooks that cannot be merged safely.`)
-  if (hooks.added.length > 0) {
+  // Also when nothing was added: an entry of an earlier version is replaced in place.
+  if (hooks.text !== (settingsText ?? "")) {
     edits.push({ file: SETTINGS, before: settingsText, after: hooks.text })
     manifest.hooks ??= {
       created: settingsText === null,

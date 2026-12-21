@@ -81,6 +81,8 @@ export class Observer {
     private player: Player,
     private log: (line: string) => void = () => {},
     private seen: (seq: number) => void = () => {},
+    /** Started by taking the pause away, not by loading the page. */
+    private resumed = false,
   ) {
     player.resolve = (uid) => this.registry.node(uid)
   }
@@ -113,6 +115,12 @@ export class Observer {
   /** A UI file changed on disk. The page is expected to follow. */
   notice(notice: Notice, replayed: boolean) {
     const now = performance.now()
+    if (replayed && this.resumed) {
+      // Pausing means not being shown these, also not afterwards.
+      this.log(`edit ${notice.seq}: made while paused, not shown`)
+      this.seen(notice.seq)
+      return
+    }
     if (replayed) {
       // Sent again because this page never dealt with it: it was reloading or not connected.
       if (!this.ready || now - this.readyAt < FRESH_PAGE) {
@@ -277,8 +285,9 @@ export class Observer {
   }
 
   /**
-   * What is known about each change. A rewritten element that is not followed itself, such
-   * as a plain wrapper, speaks for the followed elements inside it.
+   * What is known about each change. A rewritten element that is not followed itself speaks
+   * for the followed elements inside it if it is a plain wrapper, and otherwise for the
+   * closest followed element around it, as a shape does for its drawing.
    */
   private evidenceFor(changes: TargetChange[], since: number): Map<string, Set<string>> {
     const evidence = new Map<string, Set<string>>()
@@ -291,8 +300,21 @@ export class Observer {
     for (const { element, at, tokens } of this.witnesses) {
       if (at < since) continue
       const uid = this.registry.find(element)
-      if (uid && this.stable.has(uid)) add(uid, tokens)
-      else for (const [inner, node] of nodes) if (node && element.contains(node)) add(inner, tokens)
+      if (uid && this.stable.has(uid)) {
+        add(uid, tokens)
+        continue
+      }
+      const inside = nodes.filter(([, node]) => node && element.contains(node))
+      for (const [inner] of inside) add(inner, tokens)
+      if (inside.length > 0) continue
+      for (let outer = element.parentElement; outer && outer !== document.body;) {
+        const around = this.registry.find(outer)
+        if (around && this.stable.has(around)) {
+          add(around, tokens)
+          break
+        }
+        outer = outer.parentElement
+      }
     }
     return evidence
   }
@@ -354,6 +376,26 @@ export class Observer {
     if (!relevant) return
     this.checkRoute()
     this.invalidate("dom")
+    this.hurry()
+  }
+
+  /**
+   * The page changes right after a file of Claude did. This runs before the browser paints
+   * that change, so the cue can start from the old look without the new one flashing first.
+   * Whatever is not final yet, such as a stylesheet still on its way, is picked up by the
+   * usual settled measurement afterwards.
+   */
+  private hurry() {
+    const edits = this.edits.open
+    if (edits.length === 0) return
+    if (edits.some((edit) => edit.owner !== "claude")) {
+      if (edits.some((edit) => edit.owner === null))
+        this.log("the page changed before the owner was known: the cue starts a moment late")
+      return
+    }
+    if (!this.connected || !this.ready || this.settling || this.rebaseline || this.returning) return
+    if (document.visibilityState !== "visible" || performance.now() < this.suppressUntil) return
+    this.commit(this.capture())
   }
 
   private invalidate(cause: "dom" | "layout" | "sample") {
@@ -465,7 +507,7 @@ export class Observer {
     if (silent) return
 
     let changes = diffFrames(before, frame)
-    this.restless.record(changes, now)
+    this.restless.record(changes, now, this.edits.open.length > 0)
     if (changes.length === 0) return
     // A newer change of the same element replaces the older, unpresented one.
     for (const revision of this.ring) {

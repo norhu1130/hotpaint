@@ -4,81 +4,131 @@
   "target": "h1",
   "recordedWith": {
     "exit": 0,
-    "seconds": 18,
-    "tools": ["Grep", "Edit", "Bash"],
+    "seconds": 25,
+    "tools": ["Grep", "Read", "Edit", "Bash", "Bash"],
     "filesChanged": ["app/Hero.tsx"],
     "namedCue": true,
     "anyCue": true
   },
   "items": [
-    { "t": 2230, "type": "hook", "payload": { "hook_event_name": "UserPromptSubmit" } },
+    { "t": 2552, "type": "hook", "payload": { "hook_event_name": "UserPromptSubmit" } },
     {
-      "t": 5221,
+      "t": 5358,
       "type": "hook",
       "payload": {
         "hook_event_name": "PreToolUse",
         "tool_name": "Grep",
-        "tool_use_id": "toolu_01TnSDrgdeyhwcSFbht3vPYt",
+        "tool_use_id": "toolu_01D7uEGS1tp6MVp7EMhXEfaG",
         "tool_input": {}
       }
     },
     {
-      "t": 5319,
+      "t": 5453,
       "type": "hook",
       "payload": {
         "hook_event_name": "PostToolUse",
         "tool_name": "Grep",
-        "tool_use_id": "toolu_01TnSDrgdeyhwcSFbht3vPYt",
-        "duration_ms": 102,
+        "tool_use_id": "toolu_01D7uEGS1tp6MVp7EMhXEfaG",
+        "duration_ms": 101,
         "tool_input": {}
       }
     },
     {
-      "t": 7742,
+      "t": 7270,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Read",
+        "tool_use_id": "toolu_01Dh5LKwBqRnj9tMuJGtchen",
+        "tool_input": { "file_path": "$APP/app/Hero.tsx" }
+      }
+    },
+    {
+      "t": 7282,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Read",
+        "tool_use_id": "toolu_01Dh5LKwBqRnj9tMuJGtchen",
+        "duration_ms": 2,
+        "tool_input": { "file_path": "$APP/app/Hero.tsx" }
+      }
+    },
+    {
+      "t": 9488,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Edit",
+        "tool_use_id": "toolu_01FiqDR6TexQ5j7rhKUZGXd8",
+        "tool_input": { "file_path": "$APP/app/Hero.tsx" }
+      }
+    },
+    {
+      "t": 9513,
       "type": "file",
       "path": "app/Hero.tsx",
       "content": "\"use client\"\n\nimport { useState } from \"react\"\n\nexport default function Hero() {\n  const [count, setCount] = useState(0)\n  return (\n    <section\n      style={{\n        maxWidth: 860,\n        margin: \"80px auto\",\n        padding: 24,\n        background: \"#fff\",\n        color: \"#17171a\",\n      }}\n    >\n      <h1 style={{ fontSize: 40 }}>더 빠르게 만들기</h1>\n      <p>Ship a small improvement today.</p>\n      <div style={{ display: \"flex\", justifyContent: \"flex-start\" }}>\n        <button\n          type=\"button\"\n          onClick={() => setCount((n) => n + 1)}\n          style={{\n            backgroundColor: \"#171717\",\n            color: \"white\",\n            padding: \"12px 20px\",\n            borderRadius: 10,\n          }}\n        >\n          Get started\n        </button>\n      </div>\n      <output aria-label=\"Clicks\">{count}</output>\n    </section>\n  )\n}\n"
     },
     {
-      "t": 7761,
-      "type": "hook",
-      "payload": {
-        "hook_event_name": "PreToolUse",
-        "tool_name": "Edit",
-        "tool_use_id": "toolu_01QLuHbRwLkxhHgj9KpxhHUA",
-        "tool_input": { "file_path": "$APP/app/Hero.tsx" }
-      }
-    },
-    {
-      "t": 7774,
+      "t": 9534,
       "type": "hook",
       "payload": {
         "hook_event_name": "PostToolUse",
         "tool_name": "Edit",
-        "tool_use_id": "toolu_01QLuHbRwLkxhHgj9KpxhHUA",
-        "duration_ms": 4,
+        "tool_use_id": "toolu_01FiqDR6TexQ5j7rhKUZGXd8",
+        "duration_ms": 2,
         "tool_input": { "file_path": "$APP/app/Hero.tsx" }
       }
     },
     {
-      "t": 8756,
+      "t": 11056,
       "type": "hook",
       "payload": {
         "hook_event_name": "PreToolUse",
         "tool_name": "Bash",
-        "tool_use_id": "toolu_014TKb2XDKf7KxoGdXNX15qw",
-        "tool_input": { "command": "cat package.json | head -30 && ls -a | head -30" }
+        "tool_use_id": "toolu_01QMhkV86JnivKr6NtPDZmxc",
+        "tool_input": {
+          "command": "ls -a | grep -iE 'prettier|biome|eslint' ; grep -E '\"(format|lint|prettier|biome)' package.json; npx --no-install prettier --check app/Hero.tsx 2>&1 | tail -3"
+        }
       }
     },
     {
-      "t": 8993,
+      "t": 11883,
       "type": "hook",
       "payload": {
         "hook_event_name": "PostToolUse",
         "tool_name": "Bash",
-        "tool_use_id": "toolu_014TKb2XDKf7KxoGdXNX15qw",
-        "duration_ms": 241,
-        "tool_input": { "command": "cat package.json | head -30 && ls -a | head -30" }
+        "tool_use_id": "toolu_01QMhkV86JnivKr6NtPDZmxc",
+        "duration_ms": 787,
+        "tool_input": {
+          "command": "ls -a | grep -iE 'prettier|biome|eslint' ; grep -E '\"(format|lint|prettier|biome)' package.json; npx --no-install prettier --check app/Hero.tsx 2>&1 | tail -3"
+        }
+      }
+    },
+    {
+      "t": 16421,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_use_id": "toolu_01Y8jjBixppeFvRXZU1PRxp3",
+        "tool_input": {
+          "command": "npx --no-install prettier app/Hero.tsx | diff app/Hero.tsx - ; grep -n prettier package.json"
+        }
+      }
+    },
+    {
+      "t": 16775,
+      "type": "hook",
+      "payload": {
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_use_id": "toolu_01Y8jjBixppeFvRXZU1PRxp3",
+        "duration_ms": 313,
+        "tool_input": {
+          "command": "npx --no-install prettier app/Hero.tsx | diff app/Hero.tsx - ; grep -n prettier package.json"
+        }
       }
     }
   ]

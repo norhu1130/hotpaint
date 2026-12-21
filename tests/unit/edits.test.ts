@@ -89,6 +89,15 @@ test("with nothing to go by, what looks different is shown once and never as a s
   expect(choose(moved, edits, SALT, none, miss, nothing)).toBeNull()
 })
 
+test("a newer edit that has shown nothing still gets its one guess", () => {
+  const edits = open(notice({ seq: 1 }), notice({ seq: 2 }))
+  edits[0]!.shown = "direct"
+  const moved = diffFrames(frame(...below), frame(...pushed))
+  expect(choose(moved, edits, SALT, none, miss, nothing)?.level).toBe("visual")
+  edits[1]!.shown = "visual"
+  expect(choose(moved, edits, SALT, none, miss, nothing)).toBeNull()
+})
+
 test("what the page keeps changing by itself needs the source to say the same", () => {
   const noisy = new Set(["h"])
   const blind = choose(changes, open(notice()), SALT, none, miss, noisy)

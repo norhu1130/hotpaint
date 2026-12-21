@@ -16,7 +16,9 @@ export const hookEntry = (event: string) => ({
     {
       type: "command",
       command: 'node "$CLAUDE_PROJECT_DIR/node_modules/hotpaint/dist/hook.cjs"',
-      async: true,
+      // The beginning of a tool is waited for, so that the bridge knows whose a file change
+      // is before the page shows it. That costs the tool a few hundredths of a second.
+      ...(event === "PreToolUse" ? {} : { async: true }),
     },
   ],
 })
@@ -83,6 +85,20 @@ function formatOf(text: string) {
 
 const isOwn = (entry: unknown, event: string) =>
   JSON.stringify(entry) === JSON.stringify(hookEntry(event))
+
+/** What earlier versions wrote. Still Hotpaint's own, so an upgrade replaces it. */
+const formerEntries = (event: string) => {
+  const command = { ...hookEntry(event).hooks[0]!, async: true }
+  return [
+    { ...hookEntry(event), hooks: [command] },
+    {
+      matcher: event === "PreToolUse" ? "^(Edit|Write)$" : "^(Edit|Write|Bash)$",
+      hooks: [command],
+    },
+  ].map((entry) => JSON.stringify(entry))
+}
+const wasOwn = (entry: unknown, event: string) =>
+  !isOwn(entry, event) && formerEntries(event).includes(JSON.stringify(entry))
 const mentions = (entry: unknown) => (JSON.stringify(entry) ?? "").includes(HOOK_MARK)
 
 function entriesOf(text: string, event: string): unknown[] | null {
@@ -102,6 +118,12 @@ export function addHooks(text: string): HookPlan {
     const entries = entriesOf(next, event)
     if (entries === null) return { text, added: [], conflict: true }
     if (entries.some((entry) => isOwn(entry, event))) continue
+    const former = entries.findIndex((entry) => wasOwn(entry, event))
+    if (former >= 0) {
+      const edits = modify(next, ["hooks", event, former], hookEntry(event), formatOf(next))
+      next = applyEdits(next, edits)
+      continue
+    }
     if (entries.some(mentions)) return { text, added: [], conflict: true }
     const exists = entries.length > 0 || hasKey(next, ["hooks", event])
     const edits = exists
@@ -134,7 +156,7 @@ export function removeHooks(text: string, created: string[]): Removal {
   for (const event of HOOK_EVENTS) {
     const entries = entriesOf(next, event) ?? []
     for (let index = entries.length - 1; index >= 0; index--) {
-      if (isOwn(entries[index], event)) {
+      if (isOwn(entries[index], event) || wasOwn(entries[index], event)) {
         const path = entries.length === 1 && created.includes(event) ? [event] : [event, index]
         next = applyEdits(next, modify(next, ["hooks", ...path], undefined, formatOf(next)))
         if (state === "absent") state = "removed"

@@ -90,6 +90,8 @@ Known limits:
 - Elements on images, gradients or translucent backgrounds move as an outline, without a copy.
 - Whose an edit is follows from time: a file that changes while a tool of Claude runs is Claude's. If you save a file by hand during a shell command of Claude, your change is shown as Claude's. A command that Claude leaves running in the background is not covered, and what it writes later counts as yours.
 - Two edits of one file less than about a tenth of a second apart are seen as one.
+- Each tool call of Claude starts about 0.03 seconds later, because Hotpaint is told about it first. That is what lets the cue begin in the same frame as the change.
+- Edits made while Hotpaint is paused are not shown later.
 - While the browser tab is hidden, for example behind the terminal, nothing is animated. When you come back, the places Claude changed meanwhile get a still outline. After a full reload only places with new text can be found.
 - One edit is shown in up to six places. Elements that were rewritten come first. Elements that only moved because of them are not shown.
 - A number that changed by itself in the last three seconds is treated as a counter and skipped.
@@ -111,6 +113,8 @@ Known limits:
 **"Hotpaint is already running for this project."** Another dev server for this folder is still open. Stop it first.
 
 ## Development
+
+`npm run demo` opens a page with one button per kind of change. A button edits a real source file of a temporary copy of the playground and sends the hook events Claude Code would send. It needs no Claude session, so it shows the cues and says nothing about a real session.
 
 ```sh
 npm install

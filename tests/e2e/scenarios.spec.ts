@@ -297,6 +297,8 @@ test("E17a pause by keyboard stops everything and survives a reload", async ({ a
   await app.page.waitForTimeout(1700)
   await app.edit(HERO, H1[1], "Build again")
   expect(count(await app.playback(), named)).toBe(1)
+  // What was edited during the pause is not brought up afterwards either.
+  expect((await app.trail()).some((line) => line.includes("made while paused"))).toBe(true)
 })
 
 test("E17b reduced motion shows a stationary outline", async ({ app }) => {

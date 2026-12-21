@@ -31,6 +31,7 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:chrome": "node scripts/chrome.mjs",
+    "demo": "node scripts/demo.mjs",
     "prepack": "npm run build"
   },
   "devDependencies": {

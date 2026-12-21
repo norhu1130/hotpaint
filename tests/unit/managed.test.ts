@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest"
 import {
+  HOOK_EVENTS,
   addClientBlock,
   addHooks,
   hookEntry,
@@ -60,10 +61,27 @@ describe("hooks", () => {
   })
   test("an edited entry is left alone", () => {
     const text = addHooks("").text.replace('"async": true', '"async": false')
-    const result = removeHooks(text, ["hooks", "PreToolUse"])
+    const result = removeHooks(text, ["hooks", "PostToolUse"])
     expect(result.state).toBe("conflict")
-    expect(JSON.parse(result.text).hooks.PreToolUse).toHaveLength(1)
+    expect(JSON.parse(result.text).hooks.PostToolUse).toHaveLength(1)
     expect(addHooks(text).conflict).toBe(true)
+  })
+  test("an entry of an earlier version is replaced, and removed like the current one", () => {
+    const former = addHooks("").text.replace(
+      /("command": "[^\n]+")(\s+\}\s+\]\s+\}\s+\],\s+"PostToolUse")/,
+      '$1,\n          "async": true$2',
+    )
+    expect(JSON.parse(former).hooks.PreToolUse[0].hooks[0].async).toBe(true)
+    const upgraded = addHooks(former)
+    expect(upgraded.conflict).toBe(false)
+    expect(JSON.parse(upgraded.text)).toEqual(JSON.parse(addHooks("").text))
+    expect(removeHooks(former, ["hooks", ...HOOK_EVENTS]).state).toBe("removed")
+    const first = JSON.stringify({
+      hooks: {
+        PreToolUse: [{ matcher: "^(Edit|Write)$", hooks: [{ ...hookEntry("Stop").hooks[0] }] }],
+      },
+    })
+    expect(JSON.parse(addHooks(first).text).hooks.PreToolUse).toEqual([hookEntry("PreToolUse")])
   })
   test("unexpected shapes are refused", () => {
     expect(addHooks('{"hooks": []}').conflict).toBe(true)

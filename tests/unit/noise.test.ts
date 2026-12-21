@@ -55,3 +55,14 @@ test("an owned edit is forgotten, and one place does not taint another", () => {
   restless.forget(item)
   expect(noisy(restless, item, 300)).toBe(false)
 })
+
+test("what follows an edit starts no rhythm, and a rhythm goes on during an edit", () => {
+  const restless = new Restless()
+  const pushed = change("svg", { kind: "move" })
+  for (let i = 0; i < 5; i++) restless.record([pushed], i * 3000, true)
+  expect(noisy(restless, pushed, 15_000)).toBe(false)
+  const ticker = change("clock", { kind: "text" })
+  restless.record([ticker], 20_000)
+  for (let i = 1; i < 4; i++) restless.record([ticker], 20_000 + i * 1000, true)
+  expect(noisy(restless, ticker, 24_000)).toBe(true)
+})

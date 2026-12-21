@@ -49,12 +49,13 @@ async function main() {
   const statusOf = (state: ConnectionState): Status =>
     state === "connected" ? "Connected" : state === "reconnecting" ? "Reconnecting" : "DOM only"
 
-  const start = () => {
+  const start = (resumed = false) => {
     overlay.setStatus("DOM only")
     const watcher = new Observer(
       player,
       (line) => overlay.note(line),
       (seq) => connection?.seen(seq),
+      resumed,
     )
     observer = watcher
     void watcher.start()
@@ -82,7 +83,7 @@ async function main() {
   const setMotion = (on: boolean) => {
     motion = on
     writePreference(on)
-    if (on) start()
+    if (on) start(true)
     else stop()
   }
 

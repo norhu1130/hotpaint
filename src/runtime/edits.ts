@@ -106,8 +106,9 @@ export function choose(
     usable.some((change) => levels.get(change) === level),
   )
   if (!best) return null
-  // An edit that already showed its cause does not also get a guess.
-  const shown = edits.some((edit) => edit.shown !== undefined)
+  // An edit that already showed its cause does not also get a guess. A newer edit that has
+  // shown nothing yet still gets one.
+  const shown = edits.every((edit) => edit.shown !== undefined)
   if (best === "visual" && shown) return null
   // Rewritten elements are causes with or without a matching word. The rest only follows.
   const picked = usable
