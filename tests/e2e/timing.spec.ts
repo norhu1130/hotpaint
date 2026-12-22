@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs"
-import { expect, test } from "./app"
+import { randomUUID } from "node:crypto"
+import { expect, test, travelled } from "./app"
 
 /** From the first frame that shows the confirmed change to the first frame with a cue. */
 test("first cue latency over five runs", async ({ app }) => {
@@ -27,4 +28,37 @@ test("first cue latency over five runs", async ({ app }) => {
   console.log("first cue latency (ms):", latencies.join(", "))
   writeFileSync("evidence/first-cue.json", JSON.stringify(latencies))
   for (const latency of latencies) expect(latency).toBeLessThan(500)
+})
+
+/** 190 elements are pushed down by one new line, and each of them is held and moved. */
+test("frame times while 190 elements make room", async ({ app }) => {
+  await app.open("/many")
+  await app.page.waitForTimeout(1000)
+  const idle = (await app.samples()).slice(-40)
+  const call = { id: randomUUID(), file: "app/many/page.tsx", tool: "Write" as const }
+  await app.hook({ ...call, phase: "PreToolUse" })
+  app.write("app/many/page.tsx", ["{/* slot */}", '<p key="top">Pushed from the top</p>'])
+  await app.hook({ ...call, phase: "PostToolUse" })
+  const samples = await app.playback()
+  const pushed = travelled(samples, (s) => s.crowd?.y)
+  expect(pushed.distance).toBeGreaterThan(15)
+  expect(pushed.heldUntilCue && pushed.oneWay).toBe(true)
+  const gaps = (frames: { t: number }[]) =>
+    frames
+      .slice(1)
+      .map((frame, i) => frame.t - frames[i]!.t)
+      .sort((a, b) => a - b)
+  const stats = (frames: { t: number }[]) => {
+    const sorted = gaps(frames)
+    const at = (part: number) =>
+      Math.round(sorted[Math.floor((sorted.length - 1) * part)]! * 10) / 10
+    return { median: at(0.5), p95: at(0.95), worst: at(1) }
+  }
+  const from = samples.findIndex((s) => s.tag)
+  const cue = samples.slice(from - 1).filter((s, i) => i === 0 || s.tag || s.outline)
+  const result = { idle: stats(idle), cue: stats(cue), frames: cue.length }
+  console.log("frame times with 190 followers (ms):", JSON.stringify(result))
+  writeFileSync("evidence/many.json", JSON.stringify(result))
+  expect(result.cue.p95).toBeLessThan(34)
+  expect(result.cue.worst).toBeLessThan(100)
 })

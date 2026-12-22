@@ -6,6 +6,7 @@ test.use({ video: { mode: "on", size: { width: 1280, height: 800 } } })
 
 const HERO = ["/", "app/Hero.tsx"] as const
 const RECIPES = ["/recipes", "app/recipes/page.tsx"] as const
+const LIVE = ["/live", "app/live/page.tsx"] as const
 
 for (const [name, [path, file], from, to] of [
   ["E02-heading", HERO, "Build faster", "Build something amazing"],
@@ -29,6 +30,51 @@ for (const [name, [path, file], from, to] of [
   ["E28-transform", RECIPES, '"#eeeeee" }}>Turned', '"#eeeeee", rotate: "20deg" }}>Turned'],
   ["E29-reflow", RECIPES, '"flex-start"', '"flex-end"'],
   ["E30-appear", RECIPES, "{/* slot */}", "<p>Brand new line</p>"],
+  ["E39-card", LIVE, '"flex-start"', '"flex-end"'],
+  ["E40-size", LIVE, "width: 200, height: 40", "width: 320, height: 40"],
+  [
+    "E42-lines",
+    LIVE,
+    "take two lines in a narrow column.",
+    "take two lines in a narrow column. It now goes on for a while, so that it needs more lines.",
+  ],
+  ["E43-added", LIVE, "{/* slot */}", '<p key="fresh">Brand new line</p>'],
+  ["E45-gap", LIVE, "gap: 8,", "gap: 32,"],
+  ["E46-panel", LIVE, "{/* panel slot */}", '<p key="new">New in the panel</p>'],
+  ["E47-mixed", LIVE, "plain end.", "plain end with quite a few more words than it had."],
+  [
+    "E49-list",
+    ["/list", "app/list/page.tsx"],
+    "<h2>Rye</h2>",
+    "<h2>Wheat</h2><p>Wheat at 9 pm</p></li><li><h2>Rye</h2>",
+  ],
+  [
+    "E51-pushed",
+    LIVE,
+    /{\/\* slot \*\/}[^]*?id="below">/,
+    (old: string) =>
+      old
+        .replace("{/* slot */}", '<p key="fresh">Brand new line</p>')
+        .replace('id="below">', 'id="below" style={{ color: "#dc2626" }}>'),
+  ],
+  [
+    "E52-around",
+    LIVE,
+    /{\/\* slot \*\/}[^]*?<p key="first">/,
+    (old: string) =>
+      old
+        .replace("{/* slot */}", '<p key="fresh">Brand new line</p>')
+        .replace('<p key="first">', '<p key="first" style={{ color: "#dc2626" }}>'),
+  ],
+  [
+    "E53-several",
+    LIVE,
+    /<p key="first">[^]*?{\/\* panel slot \*\/}/,
+    (old: string) =>
+      old
+        .replace('<p key="first">', '<p key="first" style={{ color: "#dc2626" }}>')
+        .replace("{/* panel slot */}", '<p key="new">New in the panel</p>'),
+  ],
   [
     "E32-page",
     ["/recipes", "app/layout.tsx"],
@@ -46,7 +92,8 @@ for (const [name, [path, file], from, to] of [
     const errors: string[] = []
     app.page.on("pageerror", (error) => errors.push(error.message))
     await app.open(path)
-    await app.edit(file, from, to)
+    const old = typeof from === "string" ? from : from.exec(app.read(file))![0]
+    await app.edit(file, old, typeof to === "string" ? to : to(old))
     for (let i = 0; i < 30; i++)
       await app.page.screenshot({
         path: `evidence/motion/${name}-${String(i).padStart(2, "0")}.png`,

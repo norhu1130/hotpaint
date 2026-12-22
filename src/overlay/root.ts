@@ -17,8 +17,12 @@ const CSS = `
 }
 * { box-sizing: border-box; }
 .layer { position: absolute; inset: 0; overflow: hidden; }
+/* The outer layer clips to the window. One that is moved must not clip as well. */
+.layer .layer { overflow: visible; }
 .proxy, .mask { position: absolute; overflow: hidden; }
 .line { position: absolute; white-space: pre; }
+.block { position: absolute; left: 0; top: 0; }
+.piece { display: flex; flex-direction: column; justify-content: center; }
 .caret { position: absolute; width: 2px; background: #2563EB; }
 .marked { background: rgba(37, 99, 235, .24); }
 .rest { visibility: hidden; }
@@ -60,25 +64,26 @@ export class Stage {
   readonly guides = document.createElement("div")
   readonly selection: Selection
   readonly cursor: Cursor
-  private parts: HTMLElement[]
+  /** Everything that has to go along when the target is moved. */
+  readonly layers: HTMLElement[]
 
   constructor(
-    layers: { proxies: HTMLElement; selections: HTMLElement; pointers: HTMLElement },
+    parents: { proxies: HTMLElement; selections: HTMLElement; pointers: HTMLElement },
     named: boolean,
   ) {
     const outline = this.guides
     const pointer = document.createElement("div")
-    this.parts = [this.proxies, outline, pointer]
-    for (const part of this.parts) part.className = "layer"
-    layers.proxies.append(this.proxies)
-    layers.selections.append(outline)
-    layers.pointers.append(pointer)
+    this.layers = [this.proxies, outline, pointer]
+    for (const layer of this.layers) layer.className = "layer"
+    parents.proxies.append(this.proxies)
+    parents.selections.append(outline)
+    parents.pointers.append(pointer)
     this.selection = new Selection(outline)
     this.cursor = new Cursor(pointer, named)
   }
 
   remove() {
-    for (const part of this.parts) part.remove()
+    for (const layer of this.layers) layer.remove()
   }
 }
 

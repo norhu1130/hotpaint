@@ -1,8 +1,10 @@
 import { matchFrames } from "./matcher"
 import {
   PAGE_UID,
+  type Changes,
   type Frame,
   type Rect,
+  type Shift,
   type Snapshot,
   type StyleName,
   type TargetChange,
@@ -116,7 +118,7 @@ export const onlyDigitsDiffer = (before: string, after: string) =>
 type Raw = TargetChange & { dx: number; dy: number; dw: number; dh: number }
 
 /** Compare two settled frames and keep only the changes a person would call "the edit". */
-export function diffFrames(before: Frame, after: Frame): TargetChange[] {
+export function diffFrames(before: Frame, after: Frame): Changes {
   const { pairs, removed, inserted } = matchFrames(before, after)
   const raw = new Map<string, Raw>()
   for (const { before: a, after: b } of pairs) {
@@ -262,7 +264,7 @@ export function diffFrames(before: Frame, after: Frame): TargetChange[] {
   }
   const rearranged = new Set([...reflows.values()].flat())
 
-  const result: TargetChange[] = []
+  const result: Changes = []
   if (page && page.actions.length > 0)
     result.push({ uid: PAGE_UID, before: page.before, after: page.after, actions: page.actions })
   for (const change of all) {
@@ -273,9 +275,11 @@ export function diffFrames(before: Frame, after: Frame): TargetChange[] {
       actions.push({
         kind: "reflow",
         uid,
-        items: group
-          .slice(0, REFLOW_MAX)
-          .map((member) => ({ from: member.before.rect, to: member.after.rect })),
+        items: group.map((member) => ({
+          uid: member.uid,
+          from: member.before.rect,
+          to: member.after.rect,
+        })),
       })
     else if (isolated.includes(change) && !rearranged.has(change))
       actions.push({ kind: "move", uid, from: a.rect, to: b.rect })
@@ -305,12 +309,25 @@ export function diffFrames(before: Frame, after: Frame): TargetChange[] {
       after: item,
       actions: [{ kind: "appear", uid: item.uid }],
     })
+  const byUid = new Map(removed.map((item) => [item.uid, item]))
+  const within = (item: Snapshot, outer: Snapshot) => {
+    for (let uid = item.ancestor; uid; uid = byUid.get(uid)?.ancestor)
+      if (uid === outer.uid) return true
+    return false
+  }
   for (const item of outermost(went))
     result.push({
       uid: item.uid,
       before: item,
       after: item,
-      actions: [{ kind: "leave", uid: item.uid, rect: item.rect }],
+      actions: [
+        {
+          kind: "leave",
+          uid: item.uid,
+          rect: item.rect,
+          inside: removed.filter((other) => within(other, item)),
+        },
+      ],
     })
   // The page's own animation started on an element that stood still before.
   for (const uid of after.animating ?? []) {
@@ -323,7 +340,29 @@ export function diffFrames(before: Frame, after: Frame): TargetChange[] {
         actions: [{ kind: "style", uid, property: "standback", from: "", to: "running" }],
       })
   }
-  return result.sort((a, b) => rank(a) - rank(b))
+  result.sort((a, b) => rank(a) - rank(b))
+  result.shifts = shiftsOf(all)
+  return result
+}
+
+const CLEAR = /^(transparent|rgba\(0, 0, 0, 0\))$/
+
+/** Everything that stands somewhere else or has another size, whatever the reason. */
+function shiftsOf(all: Raw[]): Shift[] {
+  return all
+    .filter(({ dx, dy, dw, dh }) => [dx, dy, dw, dh].some((delta) => Math.abs(delta) >= 1))
+    .map(({ uid, after, dx, dy, dw, dh }) => ({
+      uid,
+      ancestor: after.ancestor,
+      dx,
+      dy,
+      dw,
+      dh,
+      box:
+        !CLEAR.test(after.styles.backgroundColor) ||
+        after.styles.borderColor !== "" ||
+        (after.styles.boxShadow !== "none" && after.styles.boxShadow !== ""),
+    }))
 }
 
 const ORDER = { text: 0, appear: 1, leave: 1, style: 2, reflow: 3, move: 3, resize: 4 } as const

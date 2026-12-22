@@ -1,8 +1,10 @@
+import { REFLOW_MAX } from "../runtime/diff"
 import { toViewport } from "../runtime/snapshot"
 import { JOIN, type Rect, type StyleName, type TargetChange } from "../runtime/types"
-import { measureText } from "./facsimile"
+import { ghostOf, measureText } from "./facsimile"
 import { place, type Stage } from "./root"
-import type { Clock } from "./timing"
+import { EASE, type Clock } from "./timing"
+import type { Travel } from "./travel"
 import { cover } from "./typing"
 
 const EASE_BOTH = "ease-in-out"
@@ -24,6 +26,24 @@ function guide(stage: Stage, className: string, rect: Rect): HTMLElement {
   return element
 }
 
+/**
+ * Where the cue starts: the box of the element in its old look. When the element was also
+ * pushed aside, the whole cue is moved along with it, see `followersOf`.
+ */
+const startOf = (target: Element, change: TargetChange, travel: Travel | undefined): Rect =>
+  travel ? travel.old(() => target.getBoundingClientRect()) : toViewport(change.before.rect)
+
+/** The element itself goes along with a cue that draws something else. */
+async function along(
+  cue: Promise<void>,
+  travel: Travel | undefined,
+  clock: Clock,
+  delay: number,
+  easing: string,
+) {
+  await Promise.all([cue, travel && clock.wait(delay).then(() => travel.run(clock, 400, easing))])
+}
+
 const styleOf = (change: TargetChange, property: StyleName) => {
   const action = change.actions.find(
     (candidate) => candidate.kind === "style" && candidate.property === property,
@@ -31,14 +51,39 @@ const styleOf = (change: TargetChange, property: StyleName) => {
   return action?.kind === "style" ? action : null
 }
 
-/** The element is new: its outline grows into place. */
-export async function playAppear(stage: Stage, target: Element, clock: Clock) {
+/**
+ * A change that no copy can show: the element itself goes from its old look to the new one,
+ * inside an outline that follows its size.
+ */
+export async function playLive(
+  stage: Stage,
+  target: Element,
+  change: TargetChange,
+  clock: Clock,
+  travel: Travel,
+) {
+  const from = startOf(target, change, travel)
+  const to = toViewport(change.after.rect)
+  const focus = measureText(target)?.glyphs ?? to
+  await stage.cursor.moveTo(focus.x + focus.width * 0.75, focus.y + focus.height * 0.7, 250, clock)
+  stage.selection.show(from)
+  await Promise.all([
+    travel.run(clock, 400, EASE_BOTH),
+    stage.selection.moveTo(from, to, 400, clock, EASE_BOTH),
+  ])
+  await stage.selection.fade(clock)
+}
+
+/** The element is new: it comes into view while its outline grows into place. */
+export async function playAppear(stage: Stage, target: Element, clock: Clock, travel?: Travel) {
   const box = target.getBoundingClientRect()
   // A block can be much wider than its text. Point at what people look at.
   const middle = center(measureText(target)?.glyphs ?? box)
   await stage.cursor.moveTo(middle.x, middle.y, 250, clock)
   stage.selection.show(box, true)
   await Promise.all([
+    // What stood here makes room first. The element comes into view once the place is free.
+    travel && clock.wait(150).then(() => travel.run(clock, 250, "ease-in")),
     stage.cursor.press(clock),
     clock.animate(
       stage.selection.element,
@@ -54,28 +99,41 @@ export async function playAppear(stage: Stage, target: Element, clock: Clock) {
   await stage.selection.fade(clock)
 }
 
-/** The element is gone: a dashed outline where it was shrinks away. No pointer travels. */
-export async function playLeave(stage: Stage, rect: Rect, clock: Clock, still: boolean) {
+/**
+ * The element is gone: what was measured of it fades inside a dashed outline that shrinks
+ * away. No pointer travels.
+ */
+export async function playLeave(stage: Stage, change: TargetChange, clock: Clock, still: boolean) {
+  const leave = change.actions.find((action) => action.kind === "leave")
+  if (leave?.kind !== "leave") return
+  const rect = toViewport(leave.rect)
+  const ghost = still ? null : ghostOf([change.before, ...leave.inside])
+  if (ghost) stage.proxies.append(ghost)
   stage.selection.show(rect, false, true)
   stage.cursor.label(rect.x, rect.y)
   await clock.wait(still ? 550 : 250)
-  await clock.animate(
-    stage.selection.element,
-    [
-      { transform: "scale(1)", opacity: 1 },
-      { transform: still ? "scale(1)" : "scale(.96)", opacity: 0 },
-    ],
-    still ? 150 : 300,
-    "ease-out",
-  )
+  await Promise.all([
+    ghost && clock.animate(ghost, [{ opacity: 1 }, { opacity: 0 }], 300, "ease-out"),
+    clock.animate(
+      stage.selection.element,
+      [
+        { transform: "scale(1)", opacity: 1 },
+        { transform: still ? "scale(1)" : "scale(.96)", opacity: 0 },
+      ],
+      still ? 150 : 300,
+      "ease-out",
+    ),
+  ])
 }
 
 /** The page itself changed: a frame inside the viewport edge, never a fill. */
-export async function playPage(stage: Stage, clock: Clock) {
+export async function playPage(stage: Stage, clock: Clock, travel?: Travel) {
   const edge = guide(stage, "frame", { x: 0, y: 0, width: innerWidth, height: innerHeight })
   stage.cursor.label(16, 44)
-  await clock.animate(edge, [{ opacity: 0 }, { opacity: 1 }], 150)
-  await clock.wait(400)
+  await Promise.all([
+    travel?.run(clock, 550, EASE_BOTH),
+    clock.animate(edge, [{ opacity: 0 }, { opacity: 1 }], 150).then(() => clock.wait(400)),
+  ])
   await clock.animate(edge, [{ opacity: 1 }, { opacity: 0 }], 150, "ease-out")
 }
 
@@ -104,9 +162,15 @@ export async function playSweep(stage: Stage, target: Element, clock: Clock) {
 }
 
 /** Drag the handle on the side that moved most from the old bounds to the new ones. */
-export async function playResize(stage: Stage, change: TargetChange, clock: Clock) {
+export async function playResize(
+  stage: Stage,
+  target: Element,
+  change: TargetChange,
+  clock: Clock,
+  travel?: Travel,
+) {
   const resize = change.actions.find((action) => action.kind === "resize")
-  const from = toViewport(resize?.kind === "resize" ? resize.from : change.before.rect)
+  const from = startOf(target, change, travel)
   const to = toViewport(resize?.kind === "resize" ? resize.to : change.after.rect)
   const delta = {
     left: to.x - from.x,
@@ -127,6 +191,7 @@ export async function playResize(stage: Stage, change: TargetChange, clock: Cloc
   stage.selection.show(from)
   await stage.cursor.press(clock)
   await Promise.all([
+    travel?.run(clock, 400, EASE),
     stage.cursor.moveTo(...handle(to), 400, clock),
     stage.selection.moveTo(from, to, 400, clock),
   ])
@@ -143,44 +208,76 @@ function sides(value: string): [number, number, number, number] {
 
 type Band = { from: Rect; to: Rect; grip: (rect: Rect) => readonly [number, number] }
 
-/** Bands for the sides of a padding (inside the border) or a margin (outside the box). */
-function edgeBands(box: Rect, inset: number[], from: number[], to: number[], outer: boolean) {
+/**
+ * Bands for the sides of a padding (inside the border) or a margin (outside the box). Each
+ * goes from its place on the old box to its place on the new one.
+ */
+function edgeBands(
+  boxes: { from: Rect; to: Rect },
+  inset: number[],
+  from: number[],
+  to: number[],
+  outer: boolean,
+) {
   const [top, right, bottom, left] = inset as [number, number, number, number]
-  const inner = {
-    x: box.x + left,
-    y: box.y + top,
-    width: box.width - left - right,
-    height: box.height - top - bottom,
-  }
-  const base = outer ? box : inner
+  const baseOf = (box: Rect) =>
+    outer
+      ? box
+      : {
+          x: box.x + left,
+          y: box.y + top,
+          width: box.width - left - right,
+          height: box.height - top - bottom,
+        }
+  const bases = { from: baseOf(boxes.from), to: baseOf(boxes.to) }
   const bands: Band[] = []
-  const add = (index: number, make: (size: number) => Rect, grip: Band["grip"]) => {
+  const add = (index: number, make: (size: number, base: Rect) => Rect, grip: Band["grip"]) => {
     if (Math.abs(from[index]! - to[index]!) < 0.5) return
-    bands.push({ from: make(from[index]!), to: make(to[index]!), grip })
+    bands.push({ from: make(from[index]!, bases.from), to: make(to[index]!, bases.to), grip })
   }
   const midX = (rect: Rect) => rect.x + rect.width / 2
   const midY = (rect: Rect) => rect.y + rect.height / 2
-  const endX = base.x + base.width
-  const endY = base.y + base.height
+  const endX = (base: Rect) => base.x + base.width
+  const endY = (base: Rect) => base.y + base.height
   // Padding grows inward from the edge, margin outward from it.
   add(
     0,
-    (size) => ({ x: base.x, y: outer ? base.y - size : base.y, width: base.width, height: size }),
+    (size, base) => ({
+      x: base.x,
+      y: outer ? base.y - size : base.y,
+      width: base.width,
+      height: size,
+    }),
     (rect) => [midX(rect), outer ? rect.y : rect.y + rect.height],
   )
   add(
     1,
-    (size) => ({ x: outer ? endX : endX - size, y: base.y, width: size, height: base.height }),
+    (size, base) => ({
+      x: outer ? endX(base) : endX(base) - size,
+      y: base.y,
+      width: size,
+      height: base.height,
+    }),
     (rect) => [outer ? rect.x + rect.width : rect.x, midY(rect)],
   )
   add(
     2,
-    (size) => ({ x: base.x, y: outer ? endY : endY - size, width: base.width, height: size }),
+    (size, base) => ({
+      x: base.x,
+      y: outer ? endY(base) : endY(base) - size,
+      width: base.width,
+      height: size,
+    }),
     (rect) => [midX(rect), outer ? rect.y + rect.height : rect.y],
   )
   add(
     3,
-    (size) => ({ x: outer ? base.x - size : base.x, y: base.y, width: size, height: base.height }),
+    (size, base) => ({
+      x: outer ? base.x - size : base.x,
+      y: base.y,
+      width: size,
+      height: base.height,
+    }),
     (rect) => [outer ? rect.x : rect.x + rect.width, midY(rect)],
   )
   return bands
@@ -188,61 +285,68 @@ function edgeBands(box: Rect, inset: number[], from: number[], to: number[], out
 
 const MAX_GAPS = 6
 
-/** Bands between neighboring children of a container whose gap changed. */
-function gapBands(target: Element, from: string, to: string): Band[] {
-  const [rowFrom, columnFrom = rowFrom] = from.split(/\s+/).map(px) as [number, number?]
-  const [rowTo, columnTo = rowTo] = to.split(/\s+/).map(px) as [number, number?]
+type Gap = { rect: Rect; grip: Band["grip"] }
+
+/** The space between each child and the one before it, for a gap of the given size. */
+function gapsOf(target: Element, gap: string): (Gap | null)[] {
+  const [row, column = row] = gap.split(/\s+/).map(px) as [number, number?]
   const boxes = [...target.children]
     .map((child) => child.getBoundingClientRect())
     .filter((box) => box.width > 0 && box.height > 0)
-  const bands: Band[] = []
-  for (let i = 1; i < boxes.length && bands.length < MAX_GAPS; i++) {
-    const a = boxes[i - 1]!
-    const b = boxes[i]!
+  return boxes.slice(1).map((b, i) => {
+    const a = boxes[i]!
     const top = Math.min(a.top, b.top)
     const left = Math.min(a.left, b.left)
     if (b.left >= a.right - 1) {
       const middle = (a.right + b.left) / 2
-      const make = (size: number) => ({
-        x: middle - size / 2,
-        y: top,
-        width: size,
-        height: Math.max(a.bottom, b.bottom) - top,
-      })
-      bands.push({
-        from: make(columnFrom),
-        to: make(columnTo),
+      const height = Math.max(a.bottom, b.bottom) - top
+      return {
+        rect: { x: middle - column / 2, y: top, width: column, height },
         grip: (rect) => [rect.x + rect.width, rect.y + rect.height / 2],
-      })
-    } else if (b.top >= a.bottom - 1) {
-      const middle = (a.bottom + b.top) / 2
-      const make = (size: number) => ({
-        x: left,
-        y: middle - size / 2,
-        width: Math.max(a.right, b.right) - left,
-        height: size,
-      })
-      bands.push({
-        from: make(rowFrom),
-        to: make(rowTo),
-        grip: (rect) => [rect.x + rect.width / 2, rect.y + rect.height],
-      })
+      }
     }
-  }
+    if (b.top >= a.bottom - 1) {
+      const middle = (a.bottom + b.top) / 2
+      const width = Math.max(a.right, b.right) - left
+      return {
+        rect: { x: left, y: middle - row / 2, width, height: row },
+        grip: (rect) => [rect.x + rect.width / 2, rect.y + rect.height],
+      }
+    }
+    return null
+  })
+}
+
+/**
+ * Bands between neighboring children of a container whose gap changed. With the element in
+ * its old look, each band starts where the children stood before.
+ */
+function gapBands(target: Element, from: string, to: string, travel?: Travel): Band[] {
+  const after = gapsOf(target, to)
+  const before = travel ? travel.old(() => gapsOf(target, from)) : gapsOf(target, from)
+  const bands: Band[] = []
+  after.forEach((gap, i) => {
+    const old = before[i]
+    if (gap && old && bands.length < MAX_GAPS)
+      bands.push({ from: old.rect, to: gap.rect, grip: gap.grip })
+  })
   return bands.filter((band) => !sameRect(band.from, band.to))
 }
 
 const sameRect = (a: Rect, b: Rect) =>
   Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5
 
-/** Padding, margin and gap: the space itself is drawn and changes size. */
+/** Padding, margin and gap: the space itself is drawn and changes size, and so does the element. */
 export async function playSpacing(
   stage: Stage,
   target: Element,
   change: TargetChange,
   clock: Clock,
+  travel?: Travel,
 ) {
   const box = target.getBoundingClientRect()
+  // Without its old look the element stands in its new box from the start.
+  const boxes = { from: travel ? startOf(target, change, travel) : box, to: box }
   const style = getComputedStyle(target)
   const bands: Band[] = []
   const padding = styleOf(change, "padding")
@@ -250,18 +354,20 @@ export async function playSpacing(
   const gap = styleOf(change, "gap")
   if (padding)
     bands.push(
-      ...edgeBands(box, sides(style.borderWidth), sides(padding.from), sides(padding.to), false),
+      ...edgeBands(boxes, sides(style.borderWidth), sides(padding.from), sides(padding.to), false),
     )
   if (margin)
-    bands.push(...edgeBands(box, [0, 0, 0, 0], sides(margin.from), sides(margin.to), true))
-  if (gap) bands.push(...gapBands(target, gap.from, gap.to))
+    bands.push(...edgeBands(boxes, [0, 0, 0, 0], sides(margin.from), sides(margin.to), true))
+  if (gap) bands.push(...gapBands(target, gap.from, gap.to, travel))
   const first = bands[0]
-  if (!first) return playSweep(stage, target, clock)
+  if (!first) return along(playSweep(stage, target, clock), travel, clock, 250, EASE_BOTH)
 
   await stage.cursor.moveTo(...first.grip(first.from), 250, clock)
-  stage.selection.show(box)
+  stage.selection.show(boxes.from)
   const drawn = bands.map((band) => guide(stage, "band", band.to))
   await Promise.all([
+    travel?.run(clock, 400, EASE_BOTH),
+    stage.selection.moveTo(boxes.from, box, 400, clock, EASE_BOTH),
     stage.cursor.moveTo(...first.grip(first.to), 400, clock, EASE_BOTH),
     ...bands.map((band, i) =>
       clock.animate(drawn[i]!, [frame(band.from), frame(band.to)], 400, EASE_BOTH),
@@ -273,22 +379,30 @@ export async function playSpacing(
   ])
 }
 
-/** A container laid out its children differently: thin outlines glide to the new places. */
+/**
+ * A container laid out its children differently: they glide to their new places, each in a
+ * thin outline.
+ */
 export async function playReflow(
   stage: Stage,
   target: Element,
   change: TargetChange,
   clock: Clock,
+  travel?: Travel,
 ) {
   const reflow = change.actions.find((action) => action.kind === "reflow")
   const container = target.parentElement
-  if (reflow?.kind !== "reflow" || !container) return playSweep(stage, target, clock)
+  if (reflow?.kind !== "reflow" || !container)
+    return along(playSweep(stage, target, clock), travel, clock, 250, EASE_BOTH)
   const box = container.getBoundingClientRect()
   await stage.cursor.moveTo(box.left + 12, box.top + 12, 250, clock)
   stage.selection.show(box)
-  const items = reflow.items.map(({ from, to }) => ({ from: toViewport(from), to: toViewport(to) }))
+  const items = reflow.items
+    .slice(0, REFLOW_MAX)
+    .map(({ from, to }) => ({ from: toViewport(from), to: toViewport(to) }))
   const ghosts = items.map(({ to }) => guide(stage, "ghost", to))
   await Promise.all([
+    travel?.run(clock, 400, EASE),
     stage.cursor.press(clock),
     ...items.map(({ from, to }, i) => clock.animate(ghosts[i]!, [frame(from), frame(to)], 400)),
   ])
@@ -322,21 +436,22 @@ function matrixOf(joined: string): DOMMatrix | null {
   }
 }
 
-/** The selection box turns and scales from the old transform to the new one. */
+/** The element turns and scales from the old transform to the new one, and its outline with it. */
 export async function playTransform(
   stage: Stage,
   target: Element,
   change: TargetChange,
   clock: Clock,
+  travel?: Travel,
 ) {
   const action = styleOf(change, "transform")
   const from = action && matrixOf(action.from)
   const to = action && matrixOf(action.to)
   if (!from || !to || !(target instanceof HTMLElement) || target.offsetWidth === 0)
-    return playResize(stage, change, clock)
+    return playResize(stage, target, change, clock, travel)
   const width = target.offsetWidth
   const height = target.offsetHeight
-  const start = center(toViewport(change.before.rect))
+  const start = center(startOf(target, change, travel))
   const end = center(target.getBoundingClientRect())
   const css = (matrix: DOMMatrix) =>
     `matrix(${matrix.a}, ${matrix.b}, ${matrix.c}, ${matrix.d}, 0, 0)`
@@ -352,6 +467,7 @@ export async function playTransform(
   box.style.transform = first
   await stage.cursor.press(clock)
   await Promise.all([
+    travel?.run(clock, 400, EASE_BOTH),
     stage.cursor.moveTo(...corner(end, to), 400, clock, EASE_BOTH),
     clock.animate(
       box,
@@ -384,7 +500,9 @@ export async function playRestyle(
   target: Element,
   change: TargetChange,
   clock: Clock,
+  travel?: Travel,
 ) {
+  if (travel) return playLive(stage, target, change, clock, travel)
   const text = target.textContent ?? ""
   const old = Object.fromEntries(OLD_TEXT_STYLES.map((name) => [name, change.before.styles[name]]))
   const before = cover(target, text, old)

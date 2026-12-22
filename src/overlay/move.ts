@@ -2,15 +2,25 @@ import { toViewport } from "../runtime/snapshot"
 import type { TargetChange } from "../runtime/types"
 import { boxFacsimile, maskFor, surfaceOf } from "./facsimile"
 import type { Stage } from "./root"
-import type { Clock } from "./timing"
+import { EASE, type Clock } from "./timing"
+import type { Travel } from "./travel"
 
 export const MOVE_DURATION = 1100
 
-/** Drag a copy of the element from where it was to where it really is now. */
-export async function playMove(stage: Stage, target: Element, change: TargetChange, clock: Clock) {
+/**
+ * Drag the element from where it was to where it really is now: a copy of it where one can
+ * be drawn, and the element itself otherwise.
+ */
+export async function playMove(
+  stage: Stage,
+  target: Element,
+  change: TargetChange,
+  clock: Clock,
+  travel?: Travel,
+) {
   const from = toViewport(change.before.rect)
   const to = toViewport(change.after.rect)
-  const surface = surfaceOf(target, false)
+  const surface = travel ? null : surfaceOf(target, false)
   const proxy = surface ? boxFacsimile(target, change.after.text) : null
   // Same size throughout, aligned on the old center.
   const start = {
@@ -33,6 +43,7 @@ export async function playMove(stage: Stage, target: Element, change: TargetChan
   stage.selection.show(start, true)
   await stage.cursor.press(clock)
   await Promise.all([
+    travel?.run(clock, 500, EASE),
     stage.cursor.moveTo(...middle(to), 500, clock),
     stage.selection.moveTo(start, to, 500, clock),
     proxy &&

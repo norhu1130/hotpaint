@@ -86,14 +86,16 @@ Known limits:
 
 - Only elements inside the visible part of the page are followed, up to 200 at a time.
 - Form fields, editable text and live regions are never read or animated.
-- Text that wraps, contains nested elements, or uses joined scripts such as Arabic gets an outline instead of typing.
-- Elements on images, gradients or translucent backgrounds move as an outline, without a copy.
+- Text on an image, gradient or translucent background gets an outline instead of typing. Text of several lines, next to nested elements, or in a joined script such as Arabic, fades from the old words to the new ones.
+- The page looks as it did until the cue moves: a copy shows the old look, or the element itself is held in it and then goes to the new one. Nothing is written to your page for that. It uses animations, which are gone when the cue ends.
+- What an edit pushed aside stays where it stood and then makes room, and so does a painted box that grows with its content. An edited element whose own box also grew with its content takes its new size at once, and so do form fields.
 - Whose an edit is follows from time: a file that changes while a tool of Claude runs is Claude's. If you save a file by hand during a shell command of Claude, your change is shown as Claude's. A command that Claude leaves running in the background is not covered, and what it writes later counts as yours.
 - Two edits of one file less than about a tenth of a second apart are seen as one.
 - Each tool call of Claude starts about 0.03 seconds later, because Hotpaint is told about it first. That is what lets the cue begin in the same frame as the change.
 - Edits made while Hotpaint is paused are not shown later.
 - While the browser tab is hidden, for example behind the terminal, nothing is animated. When you come back, the places Claude changed meanwhile get a still outline. After a full reload only places with new text can be found.
 - One edit is shown in up to six places. Elements that were rewritten come first. Elements that only moved because of them are not shown.
+- In a list without `key`s React moves the content from element to element. Hotpaint follows the content, so an added item is shown as added. Items with the same content cannot be told apart.
 - A number that changed by itself in the last three seconds is treated as a counter and skipped.
 - Anything that changed four times in ten seconds, or three times in a minute, without Claude is treated as the page's own activity and skipped until it rests. This covers text, images, colors, positions and elements that come and go. Changes you make by hand count too, so an edit by Claude right after three quick ones of your own can be missed. Until that rhythm has been seen, such a change can still get Claude's name.
 - Added and removed elements get an outline only while an edit of Claude is being shown.

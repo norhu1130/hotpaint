@@ -5,7 +5,7 @@ import { choose, Edits, LATE_WINDOW, MAX_FOCAL, RENDER_WINDOW } from "./edits"
 import { Restless } from "./noise"
 import { hasFiniteAnimation, isExcluded, Registry } from "./snapshot"
 import { changedSelectors, readRules, ruleMatcher } from "./rules"
-import type { Frame, TargetChange } from "./types"
+import type { Frame, Shift, TargetChange } from "./types"
 
 const QUIET = 120
 const MAX_QUIET = 600
@@ -23,11 +23,13 @@ const STEADY = 3000
 /** A page this young may have been reloaded by the very edit it is told about. */
 const FRESH_PAGE = 5000
 const MAX_EVIDENCE = 500
+/** How long the earlier value of a rewritten text node is kept. */
+const OLD_TEXT = 5000
 
 /** An element that was rewritten, and fingerprints of the words that came and went. */
 type Witness = { element: Element; at: number; tokens: Set<string> }
 
-type Revision = { at: number; changes: TargetChange[]; counters: Set<string> }
+type Revision = { at: number; changes: TargetChange[]; counters: Set<string>; shifts: Shift[] }
 
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 
@@ -36,6 +38,8 @@ export class Observer {
   private registry = new Registry(() => this.invalidate("layout"))
   private edits = new Edits()
   private witnesses: Witness[] = []
+  /** What a text node said before the page rewrote it. Never leaves the page. */
+  private oldTexts = new WeakMap<Node, { text: string; at: number }>()
   /** Style rules as they were before the first open edit. */
   private rulesBefore: Map<string, string> | null = null
   /** Changes that arrived while the tab could not be seen. */
@@ -85,6 +89,10 @@ export class Observer {
     private resumed = false,
   ) {
     player.resolve = (uid) => this.registry.node(uid)
+    player.oldText = (node) => {
+      const known = this.oldTexts.get(node)
+      return known && performance.now() - known.at < OLD_TEXT ? known.text : undefined
+    }
   }
 
   async start() {
@@ -263,6 +271,11 @@ export class Observer {
     const tokens = new Set<string>()
     const mark = (token: string) => tokens.add(fingerprint(this.salt, token))
     if (record.type === "characterData") {
+      // Several rewrites in a row began with the oldest value.
+      const now = performance.now()
+      const known = this.oldTexts.get(record.target)
+      if (record.oldValue !== null && (!known || now - known.at >= OLD_TEXT))
+        this.oldTexts.set(record.target, { text: record.oldValue, at: now })
       mark(textToken(record.oldValue ?? ""))
       mark(textToken((record.target as CharacterData).data))
     } else if (record.type === "attributes") {
@@ -445,12 +458,18 @@ export class Observer {
   }
 
   private capture(): Frame {
-    if (this.structureChanged) {
-      this.structureChanged = false
-      this.registry.refresh()
+    // A cue may be holding an element in its old look. What counts is the page itself.
+    const resume = this.player.suspend()
+    try {
+      if (this.structureChanged) {
+        this.structureChanged = false
+        this.registry.refresh()
+      }
+      this.measuredAt = performance.now()
+      return this.registry.capture(this.revision)
+    } finally {
+      resume()
     }
-    this.measuredAt = performance.now()
-    return this.registry.capture(this.revision)
   }
 
   private baseline() {
@@ -506,7 +525,9 @@ export class Observer {
     if (this.arrivals.length > 0) this.greet()
     if (silent) return
 
-    let changes = diffFrames(before, frame)
+    const found = diffFrames(before, frame)
+    const shifts = found.shifts ?? []
+    let changes: TargetChange[] = found
     this.restless.record(changes, now, this.edits.open.length > 0)
     if (changes.length === 0) return
     // A newer change of the same element replaces the older, unpresented one.
@@ -524,7 +545,7 @@ export class Observer {
         .filter((change) => isCounter(change) && now - (since.get(change.uid)?.at ?? now) < STEADY)
         .map((change) => change.uid),
     )
-    this.ring.push({ at: now, changes, counters })
+    this.ring.push({ at: now, changes, counters, shifts })
     if (this.ring.length > RING) this.ring.shift()
     this.claim()
   }
@@ -602,7 +623,7 @@ export class Observer {
         `shown: ${choice.changes.length} of ${choice.total} places, ${choice.level}` +
           `${label ? "" : ", unnamed"}${brief ? ", still" : ""}`,
       )
-      this.player.play({ changes: choice.changes, label, brief })
+      this.player.play({ changes: choice.changes, label, brief, shifts: revision.shifts })
     }
     this.ring = this.ring.filter(({ changes }) => changes.length > 0)
   }

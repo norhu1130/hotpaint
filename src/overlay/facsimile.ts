@@ -1,4 +1,5 @@
-import type { Rect } from "../runtime/types"
+import { toViewport } from "../runtime/snapshot"
+import { JOIN, type Rect, type Snapshot } from "../runtime/types"
 import { place } from "./root"
 
 export const TEXT_STYLES = [
@@ -160,15 +161,28 @@ export function textLine(
   return line
 }
 
-/** An inert copy of a simple box such as a button. Never clones nodes, ids or handlers. */
-export function boxFacsimile(element: Element, text: string): HTMLElement | null {
-  const metrics = measureText(element)
+/** A line of text or an empty box, without a background image: what `boxFacsimile` can draw. */
+function isSimple(element: Element, metrics: TextMetrics | null): boolean {
   // A box without any content can be copied as well. One with children cannot.
   const empty = element.childElementCount === 0 && !element.textContent?.trim()
   if (!metrics && !(empty && element instanceof HTMLElement && !element.matches("img,hr")))
-    return null
+    return false
+  return getComputedStyle(element).backgroundImage === "none"
+}
+
+/** A copy of the element can stand in for it, on a surface that can be painted over. */
+export const canCopy = (element: Element) =>
+  isSimple(element, measureText(element)) && surfaceOf(element, false) !== null
+
+/** Its one line of text can be painted over and written again. */
+export const canCover = (element: Element) =>
+  measureText(element) !== null && surfaceOf(element, true) !== null
+
+/** An inert copy of a simple box such as a button. Never clones nodes, ids or handlers. */
+export function boxFacsimile(element: Element, text: string): HTMLElement | null {
+  const metrics = measureText(element)
+  if (!isSimple(element, metrics)) return null
   const computed = getComputedStyle(element)
-  if (computed.backgroundImage !== "none") return null
   const box = element.getBoundingClientRect()
   const proxy = document.createElement("div")
   proxy.className = "proxy"
@@ -190,5 +204,138 @@ export function maskFor(rect: Rect, color: string): HTMLElement {
   mask.className = "mask"
   mask.style.background = color
   place(mask, rect)
+  return mask
+}
+
+const UNTURNED = ["none", "none", "none", "none"].join(JOIN)
+const GHOST_TEXT = [
+  "color",
+  "fontWeight",
+  "fontSize",
+  "fontFamily",
+  "fontStyle",
+  "letterSpacing",
+  "wordSpacing",
+  "lineHeight",
+  "textTransform",
+  "textAlign",
+  "textDecorationLine",
+  "textShadow",
+  "padding",
+] as const
+
+/**
+ * What is left of elements that are gone: their boxes and their own words, drawn from what
+ * was measured while they were there. Pictures, drawings and turned elements are left out.
+ */
+export function ghostOf(snapshots: Snapshot[]): HTMLElement {
+  const ghost = document.createElement("div")
+  ghost.className = "layer"
+  const parents = new Set(snapshots.map((snapshot) => snapshot.ancestor))
+  for (const { uid, rect, styles, text } of snapshots) {
+    if (styles.transform !== UNTURNED || styles.source !== "") continue
+    const piece = document.createElement("div")
+    piece.className = "proxy piece"
+    place(piece, toViewport(rect))
+    piece.style.backgroundColor = styles.backgroundColor
+    piece.style.borderRadius = styles.borderRadius
+    piece.style.boxShadow = styles.boxShadow
+    piece.style.opacity = styles.opacity
+    // An unpainted border was measured without a color.
+    if (styles.borderColor !== "") {
+      piece.style.borderStyle = "solid"
+      piece.style.borderWidth = styles.borderWidth
+      piece.style.borderColor = styles.borderColor
+    }
+    // Words around child elements cannot be put back where they were.
+    if (text !== "" && !parents.has(uid)) {
+      for (const name of GHOST_TEXT) piece.style[name] = styles[name]
+      piece.textContent = text
+    }
+    ghost.append(piece)
+  }
+  return ghost
+}
+
+const BLOCK_STYLES = [
+  "lineHeight",
+  "textAlign",
+  "textIndent",
+  "whiteSpace",
+  "wordBreak",
+  "overflowWrap",
+  "hyphens",
+] as const
+
+const INLINE_STYLES = ["backgroundColor", "padding", "borderRadius", "verticalAlign"] as const
+
+/**
+ * The words of an element as they were, with its inline children such as bold words in
+ * between. `oldOf` gives the earlier value of a text node. Null when a child is more than a
+ * few words in a line, or when no earlier value is known.
+ */
+function oldContent(
+  element: Element,
+  oldOf: (node: Text) => string | undefined,
+): (string | HTMLElement)[] | null {
+  let known = false
+  const wordsOf = (node: Text) => {
+    const old = oldOf(node)
+    if (old !== undefined && old !== node.data) known = true
+    return old ?? node.data
+  }
+  const content: (string | HTMLElement)[] = []
+  for (const node of element.childNodes) {
+    if (node instanceof Text) content.push(wordsOf(node))
+    else if (node instanceof Element) {
+      const computed = getComputedStyle(node)
+      if (computed.display !== "inline" || node.childElementCount > 0) return null
+      const span = document.createElement("span")
+      for (const name of TEXT_STYLES) span.style[name] = computed[name]
+      for (const name of INLINE_STYLES) span.style[name] = computed[name]
+      span.textContent = [...node.childNodes]
+        .map((child) => (child instanceof Text ? wordsOf(child) : ""))
+        .join("")
+      content.push(span)
+    }
+  }
+  return known ? content : null
+}
+
+/**
+ * Old text of several lines, over a patch that hides the new text. Null when the old words
+ * cannot be put together again, or on a surface that cannot be painted over.
+ */
+export function blockCover(
+  element: Element,
+  text: string,
+  oldHeight: number,
+  oldOf: (node: Text) => string | undefined = () => undefined,
+): HTMLElement | null {
+  if (!element.textContent?.trim()) return null
+  const content = element.childElementCount > 0 ? oldContent(element, oldOf) : [text]
+  if (!content) return null
+  const surface = surfaceOf(element, true)
+  const computed = getComputedStyle(element)
+  if (!surface || computed.writingMode !== "horizontal-tb") return null
+  const box = element.getBoundingClientRect()
+  const side = (name: string) => Number.parseFloat(computed.getPropertyValue(name)) || 0
+  const left = side("border-left-width") + side("padding-left")
+  const top = side("border-top-width") + side("padding-top")
+  const width = box.width - left - side("border-right-width") - side("padding-right")
+  const height = box.height - top - side("border-bottom-width") - side("padding-bottom")
+  const covered = Math.min(height, height + oldHeight - box.height)
+  if (width <= 0 || covered <= 0) return null
+  // Where the old text was shorter, the rest of the new text is kept out of sight by the
+  // element itself, see `travelOf`.
+  const mask = maskFor({ x: box.x + left, y: box.y + top, width, height: covered }, surface)
+  mask.style.overflow = "visible"
+  const block = document.createElement("div")
+  block.className = "block"
+  for (const name of TEXT_STYLES) block.style[name] = computed[name]
+  for (const name of BLOCK_STYLES) block.style[name] = computed[name]
+  block.style.width = `${width}px`
+  block.append(...content)
+  mask.append(block)
   return mask
 }

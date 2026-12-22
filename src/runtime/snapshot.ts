@@ -289,12 +289,16 @@ function isShown(element: Element, snapshot: Snapshot): boolean {
   )
 }
 
+/** Name of the animations with which a cue moves a real element. They are not the page's. */
+export const OWN_ANIMATION = "hotpaint"
+
 /** Elements with a running page animation or transition. Their geometry is not a settled value. */
 export function animatedElements(): Set<Element> {
   const elements = new Set<Element>()
   for (const animation of document.getAnimations?.() ?? []) {
     const effect = animation.effect
     if (animation.playState !== "running" || !(effect instanceof KeyframeEffect)) continue
+    if (animation.id === OWN_ANIMATION) continue
     if (effect.target && effect.target.getRootNode() === document) elements.add(effect.target)
   }
   return elements
@@ -306,6 +310,7 @@ export function hasFiniteAnimation(): boolean {
     const effect = animation.effect
     return (
       animation.playState === "running" &&
+      animation.id !== OWN_ANIMATION &&
       effect instanceof KeyframeEffect &&
       effect.target?.getRootNode() === document &&
       !isExcluded(effect.target) &&

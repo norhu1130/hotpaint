@@ -161,6 +161,10 @@ test("E10 a CSS module change without a DOM mutation is found", async ({ app }) 
   expect(count(samples, named)).toBe(1)
   const title = (await app.page.locator("h2").boundingBox())!
   expect(Math.abs(samples.find((s) => s.outline)!.outline!.y - (title.y - 3))).toBeLessThan(1)
+  // A stylesheet arrives without a change of the document. The cue is there all the same
+  // in the frame that shows the new color.
+  const colored = samples.find((s) => s.h2Color === "rgb(185, 28, 28)")!
+  expect(colored.tag).not.toBeNull()
   await expect(app.page.locator("h2")).toHaveCSS("color", "rgb(185, 28, 28)")
 })
 
@@ -505,4 +509,44 @@ test("E37 an edit made while the tab was hidden is pointed out on return", async
   await app.page.waitForTimeout(300)
   await see("visible")
   expect(count(await app.quiet(1200), (s) => s.outline || s.tag)).toBe(0)
+})
+
+const LIST = "app/list/page.tsx"
+const RYE = /<li>\s*<h2>Rye<\/h2>\s*<p>Rye at 10 pm<\/p>\s*<\/li>/
+
+test("E49 an item put into a list without keys is shown as the new item", async ({ app }) => {
+  await app.open("/list")
+  const rye = (await app.page.locator("h2", { hasText: "Rye" }).boundingBox())!
+  const item = RYE.exec(app.read(LIST))![0]
+  const call = { id: randomUUID(), file: LIST, tool: "Write" as const }
+  await app.hook({ ...call, phase: "PreToolUse" })
+  app.write(LIST, [item, `<li><h2>Wheat</h2><p>Wheat at 9 pm</p></li>${item}`])
+  await app.hook({ ...call, phase: "PostToolUse" })
+  const samples = await app.playback()
+  expect(count(samples, named)).toBe(1)
+  // React rewrites every later item. None of them is typed: one item is new.
+  expect(samples.every((s) => s.marked === null && s.proxies === 0)).toBe(true)
+  expect(samples.some((s) => s.note === "added")).toBe(true)
+  expect(Math.max(...samples.map((s) => s.pointers))).toBe(2)
+  const outline = samples.findLast((s) => s.outline)!.outline!
+  expect(Math.abs(outline.y - (rye.y - 3))).toBeLessThan(1)
+  await expect(app.page.locator("li h2")).toHaveText(["Bread", "Wheat", "Rye", "Rolls", "Buns"])
+})
+
+test("E50 an item taken out of a list without keys is shown as the one that went", async ({
+  app,
+}) => {
+  await app.open("/list")
+  const rye = (await app.page.locator("h2", { hasText: "Rye" }).boundingBox())!
+  const call = { id: randomUUID(), file: LIST, tool: "Write" as const }
+  await app.hook({ ...call, phase: "PreToolUse" })
+  app.write(LIST, [RYE.exec(app.read(LIST))![0], ""])
+  await app.hook({ ...call, phase: "PostToolUse" })
+  const samples = await app.playback()
+  expect(count(samples, named)).toBe(1)
+  expect(samples.every((s) => s.marked === null && !s.pointer)).toBe(true)
+  expect(samples.some((s) => s.note === "removed")).toBe(true)
+  expect(samples.find(named)!.pieces.sort()).toEqual(["Rye", "Rye at 10 pm"])
+  const outline = samples.find((s) => s.dashed)!.outline!
+  expect(Math.abs(outline.y - (rye.y - 3))).toBeLessThan(1)
 })

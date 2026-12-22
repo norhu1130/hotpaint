@@ -19,6 +19,9 @@ const work = join(tmpdir(), "hotpaint-demo")
 const app = join(work, "app")
 const HERO = "app/Hero.tsx"
 const PAGE = "app/recipes/page.tsx"
+const LIVE = "app/live/page.tsx"
+const LIST = "app/list/page.tsx"
+const RYE = "        <li>\n          <h2>Rye</h2>"
 
 /** Each step switches a piece of source between two versions, so every click animates. */
 const STEPS = [
@@ -81,14 +84,6 @@ const STEPS = [
     b: 'justifyContent: "flex-end"',
   },
   {
-    id: "appear",
-    label: "추가·제거",
-    route: "/recipes",
-    file: PAGE,
-    a: "{/* slot */}",
-    b: "<p>Brand new line</p>",
-  },
-  {
     id: "mark",
     label: "강조 글자",
     route: "/recipes",
@@ -104,6 +99,79 @@ const STEPS = [
     file: "app/layout.tsx",
     a: "<body>",
     b: '<body style={{ background: "#fef3c7" }}>',
+  },
+  {
+    id: "card",
+    label: "카드 이동",
+    route: "/live",
+    file: LIVE,
+    a: '"flex-start"',
+    b: '"flex-end"',
+  },
+  {
+    id: "tint",
+    label: "카드 색",
+    route: "/live",
+    file: LIVE,
+    a: 'background: "#eeeeee", padding: 12',
+    b: 'background: "#fde68a", padding: 12',
+  },
+  {
+    id: "size",
+    label: "크기",
+    route: "/live",
+    file: LIVE,
+    a: "width: 200, height: 40",
+    b: "width: 320, height: 40",
+  },
+  { id: "gap", label: "간격", route: "/live", file: LIVE, a: "gap: 8,", b: "gap: 32," },
+  {
+    id: "long",
+    label: "여러 줄 글자",
+    route: "/live",
+    file: LIVE,
+    a: "take two lines in a narrow column.",
+    b: "take two lines in a narrow column. It now goes on for a while, so that it needs more lines than before.",
+  },
+  {
+    id: "appear",
+    label: "추가·제거",
+    route: "/live",
+    file: LIVE,
+    a: "{/* slot */}",
+    b: '<p key="fresh">Brand new line</p>',
+  },
+  {
+    id: "panel",
+    label: "상자에 추가",
+    route: "/live",
+    file: LIVE,
+    a: "{/* panel slot */}",
+    b: '<p key="new">New in the panel</p>',
+  },
+  {
+    id: "mixed",
+    label: "굵은 글자 옆",
+    route: "/live",
+    file: LIVE,
+    a: "plain end.",
+    b: "plain end with quite a few more words than it had.",
+  },
+  {
+    id: "several",
+    label: "여러 곳 한 번에",
+    route: "/live",
+    file: LIVE,
+    a: '      <p key="mixed" id="mixed" style={{ width: 260 }}>',
+    b: '      <p key="extra">One more line</p>\n      <p key="mixed" id="mixed" style={{ width: 260, color: "#dc2626" }}>',
+  },
+  {
+    id: "list",
+    label: "키 없는 목록",
+    route: "/list",
+    file: LIST,
+    a: RYE,
+    b: `        <li>\n          <h2>Wheat</h2>\n          <p>Wheat at 9 pm</p>\n        </li>\n${RYE}`,
   },
 ]
 
@@ -143,7 +211,7 @@ const url = await new Promise((found, failed) => {
   dev.once("close", () => failed(new Error(text)))
 })
 // Compile both pages before anyone clicks.
-for (const route of ["/", "/recipes"]) await fetch(url + route)
+for (const route of ["/", "/recipes", "/live", "/list"]) await fetch(url + route)
 
 const hook = (phase, id, file) =>
   new Promise((done) => {
@@ -168,7 +236,8 @@ const hook = (phase, id, file) =>
 async function run(step) {
   const path = join(app, step.file)
   const text = readFileSync(path, "utf8")
-  const [from, to] = text.includes(step.a) ? [step.a, step.b] : [step.b, step.a]
+  // The second version may contain the first, so it is looked for first.
+  const [from, to] = text.includes(step.b) ? [step.b, step.a] : [step.a, step.b]
   if (!text.includes(from)) return false
   const id = randomUUID()
   await hook("PreToolUse", id, step.file)

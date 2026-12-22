@@ -1,5 +1,32 @@
 export const EASE = "cubic-bezier(.22,1,.36,1)"
 
+/** Waits that end within this many ms of each other end in the same task. */
+const TOGETHER = 4
+type Slot = { due: number; waiters: Set<() => void> }
+const slots: Slot[] = []
+
+/**
+ * Like a timeout, except that waits which end at about the same time end together. The cues
+ * of one edit each wait by themselves, and a frame between two timeouts would show one of
+ * them a step ahead of the others.
+ */
+function later(run: () => void, delay: number): () => void {
+  const due = performance.now() + delay
+  let slot = slots.find((other) => Math.abs(other.due - due) <= TOGETHER)
+  if (!slot) {
+    const made: Slot = { due, waiters: new Set() }
+    slot = made
+    slots.push(made)
+    setTimeout(() => {
+      slots.splice(slots.indexOf(made), 1)
+      for (const waiter of made.waiters) waiter()
+    }, delay)
+  }
+  const { waiters } = slot
+  waiters.add(run)
+  return () => waiters.delete(run)
+}
+
 /** Timing for one cue. Every wait rejects on abort so that cleanup runs at once. */
 export class Clock {
   constructor(
@@ -15,10 +42,10 @@ export class Clock {
     return new Promise((resolve, reject) => {
       if (this.signal.aborted) return reject(this.signal.reason)
       const abort = () => {
-        clearTimeout(timer)
+        cancel()
         reject(this.signal.reason)
       }
-      const timer = setTimeout(() => {
+      const cancel = later(() => {
         this.signal.removeEventListener("abort", abort)
         resolve()
       }, this.ms(duration))

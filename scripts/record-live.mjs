@@ -57,10 +57,43 @@ const TASKS = [
     prompt: "/styles 페이지의 CSS 모듈에서 카드 색을 초록 계열로 바꿔줘",
   },
 ]
+/** Edits that push other elements. `follow` is one of those, which has to make room. Check only. */
+const PUSHING = [
+  {
+    id: "list",
+    route: "/list",
+    follow: "li:last-child p",
+    prompt:
+      "/list 페이지 목록에서 Rye 항목 바로 앞에 'Wheat' 항목을 같은 모양으로 추가해줘. 설명은 'Wheat at 9 pm'으로",
+  },
+  {
+    id: "panel",
+    route: "/live",
+    follow: "#after",
+    prompt:
+      "/live 페이지의 #panel 상자 안 두 문단 사이에 'New in the panel' 이라는 문단을 하나 추가해줘",
+  },
+  {
+    id: "mixed",
+    route: "/live",
+    follow: "#after",
+    prompt:
+      "/live 페이지 #mixed 문단에서 굵은 글자 뒤의 'plain end.' 를 'plain end with quite a few more words than it had.' 로 바꿔줘",
+  },
+  {
+    id: "several",
+    route: "/live",
+    follow: "#after",
+    prompt:
+      "/live 페이지에서 #below 문단 위에 'Brand new line' 문단을 추가하고, #panel 안 첫 문단 글자색을 빨간색으로 바꿔줘. 파일은 한 번에 고쳐줘",
+  },
+]
 const check = process.argv.includes("--check")
 const hidden = process.argv.includes("--hidden")
 const wanted = process.argv.slice(2).filter((arg) => !arg.startsWith("--"))
-const tasks = TASKS.filter((task) => wanted.length === 0 || wanted.includes(task.id))
+const tasks = [...TASKS, ...(check ? PUSHING : [])].filter(
+  (task) => wanted.length === 0 || wanted.includes(task.id),
+)
 
 function sh(command, args, cwd) {
   const result = spawnSync(command, args, { cwd, encoding: "utf8" })
@@ -134,6 +167,7 @@ await page.addInitScript(() => {
     window.samples.push({
       at: Date.now(),
       tag: Boolean(shown(root?.querySelector(".tag"))),
+      y: window.follow && document.querySelector(window.follow)?.getBoundingClientRect().y,
       outlines: [...(root?.querySelectorAll(".selection") ?? [])].filter(shown).length,
     })
     requestAnimationFrame(read)
@@ -156,6 +190,18 @@ const strip = (text) =>
     .join("$WORK")
     .split(homedir())
     .join("$HOME")
+/** How the followed element got to its new place: in one jump or on a way of many frames. */
+function pushed(samples) {
+  const seen = samples.filter((s) => typeof s.y === "number")
+  if (seen.length === 0) return null
+  const steps = seen.slice(1).map((s, i) => ({ by: Math.abs(s.y - seen[i].y), tag: s.tag }))
+  return {
+    distance: Math.round(seen.at(-1).y - seen[0].y),
+    largestStep: Math.round(Math.max(0, ...steps.map((step) => step.by)) * 10) / 10,
+    movingFrames: steps.filter((step) => step.by > 0.05).length,
+    onlyDuringCue: steps.every((step) => step.by <= 0.05 || step.tag),
+  }
+}
 const summary = []
 try {
   for (const task of tasks) {
@@ -165,6 +211,7 @@ try {
     await page.waitForTimeout(2500)
     writeFileSync(log, "")
     if (hidden) await see("hidden")
+    if (task.follow) await page.evaluate((selector) => (window.follow = selector), task.follow)
     files = []
     recording = true
     const started = Date.now()
@@ -227,6 +274,7 @@ try {
       namedCue: samples.some((s) => s.tag),
       trail: await page.evaluate(() => document.querySelector("hotpaint-overlay").trail ?? []),
       anyCue: samples.some((s) => s.outlines > 0),
+      ...(task.follow ? { pushed: pushed(samples) } : {}),
     }
     summary.push({ task: task.id, ...result })
     console.log(JSON.stringify({ task: task.id, ...result }))
@@ -244,7 +292,10 @@ try {
 }
 const version = spawnSync("claude", ["--version"], { encoding: "utf8" }).stdout.trim()
 writeFileSync(
-  join(repo, `evidence/live-${check ? (hidden ? "hidden" : "check") : "record"}.json`),
+  join(
+    repo,
+    `evidence/live-${[check ? (hidden ? "hidden" : "check") : "record", ...wanted].join("-")}.json`,
+  ),
   `${JSON.stringify({ claude: version, summary }, null, 2)}\n`,
 )
 process.exit(0)

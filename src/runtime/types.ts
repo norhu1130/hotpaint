@@ -139,10 +139,10 @@ export type VisualAction =
   | { kind: "resize"; uid: string; from: Rect; to: Rect }
   /** The element is new on the page, or became visible. */
   | { kind: "appear"; uid: string }
-  /** The element is gone or hidden. `rect` is where it was. */
-  | { kind: "leave"; uid: string; rect: Rect }
+  /** The element is gone or hidden. `rect` is where it was, `inside` what went with it. */
+  | { kind: "leave"; uid: string; rect: Rect; inside: Snapshot[] }
   /** Several children of one container moved. Attached to the first of them. */
-  | { kind: "reflow"; uid: string; items: { from: Rect; to: Rect }[] }
+  | { kind: "reflow"; uid: string; items: { uid: string; from: Rect; to: Rect }[] }
 
 /** Everything that happened to one element in one revision. */
 export type TargetChange = {
@@ -151,6 +151,23 @@ export type TargetChange = {
   after: Snapshot
   actions: VisualAction[]
 }
+
+/**
+ * An element that stands somewhere else than before, or has another size, by this much.
+ * `box` says that it paints a background, border or shadow, so that its size can be seen.
+ */
+export type Shift = {
+  uid: string
+  ancestor?: string
+  dx: number
+  dy: number
+  dw: number
+  dh: number
+  box: boolean
+}
+
+/** The changes between two frames, and everything that stands somewhere else since. */
+export type Changes = TargetChange[] & { shifts?: Shift[] }
 
 export type Frame = Map<string, Snapshot> & {
   /** Rendered but not measured: outside the viewport or past the target limit. */

@@ -53,10 +53,10 @@ export class Selection {
     })
   }
 
-  async moveTo(from: Rect, to: Rect, duration: number, clock: Clock) {
+  async moveTo(from: Rect, to: Rect, duration: number, clock: Clock, easing?: string) {
     this.show(from)
     place(this.box, around(to))
-    await clock.animate(this.box, [frame(around(from)), frame(around(to))], duration)
+    await clock.animate(this.box, [frame(around(from)), frame(around(to))], duration, easing)
   }
 
   async fade(clock: Clock, duration = 150) {

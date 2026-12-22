@@ -248,3 +248,41 @@ describe("recipes", () => {
     ).toEqual([["page", "color"]])
   })
 })
+
+describe("what an edit pushes aside", () => {
+  const panel = snap("panel", { tag: "div", parentKey: "main:0", rect: rect(0, 0, 400, 100) })
+  const line = (uid: string, y: number, over: Partial<Snapshot> = {}) =>
+    snap(uid, { tag: "p", parentKey: "main:0>div:0", ancestor: "panel", rect: rect(0, y), ...over })
+
+  test("everything that moved or changed size is listed, with the box it stands in", () => {
+    const before = frame(
+      panel,
+      line("a", 0, { text: "First", slot: 0 }),
+      line("b", 40, { slot: 1 }),
+    )
+    const after = frame(
+      { ...panel, rect: rect(0, 0, 400, 140) },
+      line("a", 0, { text: "First", slot: 0 }),
+      line("new", 40, { text: "New", slot: 1 }),
+      line("b", 80, { slot: 2 }),
+    )
+    expect(diffFrames(before, after).shifts).toEqual([
+      { uid: "panel", ancestor: undefined, dx: 0, dy: 0, dw: 0, dh: 40, box: true },
+      { uid: "b", ancestor: "panel", dx: 0, dy: 40, dw: 0, dh: 0, box: true },
+    ])
+  })
+
+  test("a box without paint is not one whose size can be seen", () => {
+    const clear = styles({ backgroundColor: "rgba(0, 0, 0, 0)" })
+    const before = frame({ ...panel, styles: clear })
+    const after = frame({ ...panel, styles: clear, rect: rect(0, 0, 400, 140) })
+    expect(diffFrames(before, after).shifts?.map((shift) => shift.box)).toEqual([false])
+  })
+
+  test("what went with a removed element is kept for drawing it", () => {
+    const [change] = diffFrames(frame(panel, line("a", 0, { text: "First" })), frame())
+    const leave = change!.actions.find((action) => action.kind === "leave")
+    expect(change!.uid).toBe("panel")
+    expect(leave?.kind === "leave" && leave.inside.map((item) => item.uid)).toEqual(["a"])
+  })
+})

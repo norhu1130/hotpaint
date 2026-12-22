@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { type App, count, expect, test } from "./app"
+import { type App, count, expect, test, travelled } from "./app"
 
 const PAGE = "app/recipes/page.tsx"
 const named = (sample: { tag: string | null }) => sample.tag !== null
@@ -75,6 +75,13 @@ test("E27 more padding is drawn as bands that grow", async ({ app }) => {
   expect(heights[0]!).toBeLessThan(12)
   expect(Math.max(...heights)).toBeGreaterThan(22)
   expect(samples.some((s) => s.note === "padding 8px → 24px")).toBe(true)
+  // The paragraph itself grows with the bands instead of standing there in its new size.
+  const grown = travelled(samples, (s) => s.padded?.height)
+  expect(grown.distance).toBeGreaterThan(30)
+  expect(grown.heldUntilCue && grown.oneWay).toBe(true)
+  expect(grown.between).toBeGreaterThan(3)
+  await expect(app.page.getByText("Padded text")).toHaveCSS("padding-top", "24px")
+  expect(await app.page.evaluate(() => document.getAnimations().length)).toBe(0)
 })
 
 test("E28 a rotation turns the outline", async ({ app }) => {
@@ -91,6 +98,13 @@ test("E28 a rotation turns the outline", async ({ app }) => {
   )
   expect(turns.size).toBeGreaterThan(3)
   expect(samples.some((s) => s.note === "transform")).toBe(true)
+  // The paragraph itself turns with its outline instead of standing there already turned.
+  const turned = travelled(samples, (s) => s.turned?.height)
+  expect(turned.distance).toBeGreaterThan(20)
+  expect(turned.heldUntilCue && turned.oneWay).toBe(true)
+  expect(turned.between).toBeGreaterThan(3)
+  await expect(app.page.getByText("Turned")).toHaveCSS("rotate", "20deg")
+  expect(await app.page.evaluate(() => document.getAnimations().length)).toBe(0)
 })
 
 test("E29 five items in a new layout get one pointer and five outlines", async ({ app }) => {
@@ -106,6 +120,12 @@ test("E29 five items in a new layout get one pointer and five outlines", async (
   expect(Math.max(...samples.map((s) => s.pointers))).toBe(1)
   expect(samples.every((s) => !s.proxy)).toBe(true)
   expect(samples.some((s) => s.note === "layout")).toBe(true)
+  // The items themselves glide inside their outlines instead of standing in their new places.
+  const moved = travelled(samples, (s) => s.item?.x)
+  expect(moved.distance).toBeGreaterThan(100)
+  expect(moved.heldUntilCue && moved.oneWay).toBe(true)
+  expect(moved.between).toBeGreaterThan(3)
+  expect(await app.page.evaluate(() => document.getAnimations().length)).toBe(0)
 })
 
 test("E30 a new paragraph appears with an outline around it", async ({ app }) => {
@@ -145,6 +165,14 @@ test("E32 a new page background gets a frame and never a fill", async ({ app }) 
   expect(samples.some((s) => s.frame)).toBe(true)
   expect(samples.every((s) => !s.pointer && !s.proxy)).toBe(true)
   expect(count(samples, named)).toBe(1)
+  // The page takes its new color while the frame is there, not before.
+  const colors = samples.map((s) => s.pageColor).filter(Boolean)
+  // WebKit writes the same transparent start with the channels of the color to come.
+  const seeThrough = (color: string) => /, 0\)$/.test(color)
+  const start = samples.find((s) => s.frame)!.pageColor
+  expect(start === colors[0] || (seeThrough(start) && seeThrough(colors[0]!))).toBe(true)
+  expect(new Set(colors).size).toBeGreaterThan(4)
+  expect(colors.at(-1)).toBe("rgb(254, 243, 199)")
 })
 
 test("E33 text in a mark element is typed like any other text", async ({ app }) => {

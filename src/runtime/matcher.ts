@@ -36,6 +36,96 @@ const uniqueIds = (items: Snapshot[]) => {
   return ids
 }
 
+/** A snapshot, the row of like elements it stands in and its place in that row. */
+type Seat = { item: Snapshot; lane: string; at: number }
+
+/**
+ * The rows an element can be part of: the same tag at the same place inside each of several
+ * siblings, such as the title of every card of a list.
+ */
+function seatsOf(item: Snapshot): Seat[] {
+  const parts = [...(item.parentKey === "" ? [] : item.parentKey.split(">")), `:${item.slot}`]
+  return parts.flatMap((part, depth) => {
+    const match = /^(.*):(\d+)$/.exec(part)
+    if (!match) return []
+    const lane = [item.tag, ...parts.map((other, i) => (i === depth ? `${match[1]}:*` : other))]
+    return [{ item, lane: lane.join(">"), at: Number(match[2]) }]
+  })
+}
+
+function lanesOf(frame: Frame): Map<string, Snapshot[]> {
+  const lanes = new Map<string, Seat[]>()
+  for (const item of frame.values())
+    for (const seat of seatsOf(item)) lanes.set(seat.lane, [...(lanes.get(seat.lane) ?? []), seat])
+  return new Map(
+    [...lanes].map(([lane, seats]) => [
+      lane,
+      seats.sort((a, b) => a.at - b.at).map((seat) => seat.item),
+    ]),
+  )
+}
+
+/**
+ * A list without keys keeps its elements and hands the content down the row: an item put in
+ * the middle looks like new text in every later element, and a new element at the end. This
+ * finds such a row and pairs each element with the one that now shows its content.
+ */
+function handedDown(before: Frame, after: Frame): Pair[] {
+  const pairs = new Map<Snapshot, Snapshot>()
+  const taken = new Set<Snapshot>()
+  const rows = lanesOf(after)
+  for (const [lane, olds] of lanesOf(before)) {
+    const news = rows.get(lane)
+    if (!news || olds.length < 2 || news.length < 2) continue
+    const shared = Math.min(olds.length, news.length)
+    const first = olds.findIndex((old, i) => i < shared && news[i]!.text !== old.text)
+    if (first < 0) continue
+    // Only elements that stayed and got other words are handed-down content.
+    if (olds.slice(first, shared).some((old, i) => news[first + i]!.uid !== old.uid)) continue
+    const chain = (from: Snapshot[], to: Snapshot[]) => {
+      const found: Pair[] = []
+      for (let i = first; i < from.length && i + 1 < to.length; i++)
+        found.push({ before: from[i]!, after: to[i + 1]! })
+      return found
+    }
+    const whole = (found: Pair[], grew: boolean) =>
+      found.length >= (grew ? 1 : 2) &&
+      found.every((pair) => pair.before.text !== "" && pair.before.text === pair.after.text)
+    const down = chain(olds, news)
+    const up = chain(news, olds).map((pair) => ({ before: pair.after, after: pair.before }))
+    const found =
+      news.length >= olds.length && whole(down, news.length > olds.length)
+        ? down
+        : olds.length >= news.length && whole(up, olds.length > news.length)
+          ? up
+          : []
+    if (found.some((pair) => pairs.has(pair.before) || taken.has(pair.after))) continue
+    for (const pair of found) {
+      pairs.set(pair.before, pair.after)
+      taken.add(pair.after)
+    }
+  }
+  // A box without words of its own goes where everything inside it went.
+  for (let grown = true; grown;) {
+    grown = false
+    const votes = new Map<string, Set<string>>()
+    for (const [old, now] of pairs) {
+      if (!old.ancestor || !now.ancestor) continue
+      votes.set(old.ancestor, (votes.get(old.ancestor) ?? new Set()).add(now.ancestor))
+    }
+    for (const [from, to] of votes) {
+      const old = before.get(from)
+      const now = to.size === 1 ? after.get([...to][0]!) : undefined
+      if (!old || !now || old.uid === now.uid || old.tag !== now.tag) continue
+      if (pairs.has(old) || taken.has(now)) continue
+      pairs.set(old, now)
+      taken.add(now)
+      grown = true
+    }
+  }
+  return [...pairs].map(([old, now]) => ({ before: old, after: now }))
+}
+
 /** One-to-one matching. Uncertain elements stay unmatched instead of being guessed. */
 export function matchFrames(before: Frame, after: Frame): MatchResult {
   const pairs: Pair[] = []
@@ -47,9 +137,11 @@ export function matchFrames(before: Frame, after: Frame): MatchResult {
     newLeft.delete(b)
   }
 
-  for (const a of before.values()) {
+  for (const pair of handedDown(before, after)) take(pair.before, pair.after)
+
+  for (const a of [...oldLeft]) {
     const b = after.get(a.uid)
-    if (b && b.tag === a.tag) take(a, b)
+    if (b && newLeft.has(b) && b.tag === a.tag) take(a, b)
   }
 
   const oldIds = uniqueIds([...before.values()])

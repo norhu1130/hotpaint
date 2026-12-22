@@ -5,11 +5,13 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path"
 import { copyApp, hotpaintDev, mustRun, TEMPLATE, WORK, type Server } from "./consumer"
 
-type Box = { x: number; y: number; width: number; height: number }
+export type Box = { x: number; y: number; width: number; height: number }
 export type Sample = {
   t: number
   h1: string | null
   outline: Box | null
+  /** Every outline that is shown. */
+  outlines: Box[]
   pointer: Box | null
   tag: string | null
   proxies: number
@@ -32,6 +34,27 @@ export type Sample = {
   outlineTransform: string | null
   lines: number
   proxyBorder: string | null
+  /** Where three real elements of the recipes page are: they must go along with their cue. */
+  padded: Box | null
+  turned: Box | null
+  item: Box | null
+  /** Color of the heading that a stylesheet styles. */
+  h2Color: string | null
+  /** Real elements of the live page, by name. */
+  live: Record<
+    "card" | "sized" | "long" | "below" | "last" | "panel" | "first" | "after",
+    Box | null
+  >
+  cardColor: string | null
+  /** Opacity of the paragraph that is added to the live page. */
+  freshOpacity: string | null
+  /** Old text of several lines, drawn over the new one. */
+  block: string | null
+  /** Words of what is drawn in place of removed elements. */
+  pieces: string[]
+  pageColor: string
+  /** First of the many items of the crowded page. */
+  crowd: Box | null
 }
 type Phase = "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
 export type TraceItem =
@@ -57,6 +80,10 @@ function record() {
   }
   const read = () => {
     const root = document.querySelector("hotpaint-overlay")?.shadowRoot
+    const paragraphs = document.querySelectorAll("main > p")
+    const byId = (id: string) => boxOf(document.getElementById(id))
+    const card = document.getElementById("card")
+    const fresh = document.getElementById("fresh")
     const proxy = root?.querySelector(".proxy")
     const tag = root?.querySelector(".tag")
     const mark = root?.querySelector<HTMLElement>(".marked")
@@ -65,6 +92,7 @@ function record() {
       t: performance.now(),
       h1: document.querySelector("h1")?.textContent ?? null,
       outline: boxOf(root?.querySelector(".selection")),
+      outlines: [...(root?.querySelectorAll(".selection") ?? [])].flatMap((n) => boxOf(n) ?? []),
       pointer: boxOf(root?.querySelector(".pointer")),
       tag: boxOf(tag) ? tag!.textContent : null,
       proxies: root?.querySelectorAll(".proxy, .mask").length ?? 0,
@@ -94,6 +122,29 @@ function record() {
       })(),
       lines: root?.querySelectorAll(".line").length ?? 0,
       proxyBorder: proxy ? getComputedStyle(proxy).borderTopColor : null,
+      padded: boxOf(paragraphs[2]),
+      turned: boxOf(paragraphs[3]),
+      item: boxOf(document.querySelector("main li")),
+      h2Color: (() => {
+        const heading = document.querySelector("h2")
+        return heading ? getComputedStyle(heading).color : null
+      })(),
+      live: {
+        card: byId("card"),
+        sized: byId("sized"),
+        long: byId("long"),
+        below: byId("below"),
+        last: boxOf(document.querySelector("#gapped li:last-child")),
+        panel: byId("panel"),
+        first: boxOf(document.querySelector("#panel > p")),
+        after: byId("after"),
+      },
+      cardColor: card ? getComputedStyle(card).backgroundColor : null,
+      freshOpacity: fresh ? getComputedStyle(fresh).opacity : null,
+      block: root?.querySelector(".block")?.textContent ?? null,
+      pieces: [...(root?.querySelectorAll(".piece") ?? [])].map((node) => node.textContent ?? ""),
+      pageColor: document.body ? getComputedStyle(document.body).backgroundColor : "",
+      crowd: boxOf(document.querySelector("main > div > span")),
     })
     requestAnimationFrame(read)
   }
@@ -277,6 +328,39 @@ export class App {
   }
 }
 
+/**
+ * A real element went from one value to another together with its cue: it kept the old value
+ * while the pointer was on its way, passed values in between and ended on the new one.
+ */
+export function travelled(samples: Sample[], read: (sample: Sample) => number | undefined) {
+  const values = samples.map(read)
+  const first = values.find((value) => value !== undefined)!
+  const last = values.findLast((value) => value !== undefined)!
+  const cue = samples.find((sample) => sample.tag !== null)?.t ?? -Infinity
+  const between = new Set(
+    values.flatMap((value) =>
+      value !== undefined && Math.abs(value - first) > 1 && Math.abs(value - last) > 1
+        ? [Math.round(value)]
+        : [],
+    ),
+  )
+  return {
+    distance: Math.abs(last - first),
+    /** No frame showed anything new before the cue was there, nor in its first 150 ms. */
+    heldUntilCue: samples.every(
+      (sample, i) =>
+        sample.t > cue + 150 || values[i] === undefined || Math.abs(values[i] - first) <= 1,
+    ),
+    /** It never went back towards the old value. */
+    oneWay: values.every((value, i) => {
+      const earlier = values.slice(0, i).findLast((other) => other !== undefined)
+      if (value === undefined || earlier === undefined) return true
+      return Math.abs(value - last) <= Math.abs(earlier - last) + 1
+    }),
+    between: between.size,
+  }
+}
+
 /** Number of separate appearances of something. */
 export const count = (samples: Sample[], visible: (sample: Sample) => unknown) =>
   samples.filter((sample, i) => visible(sample) && !(i > 0 && visible(samples[i - 1]!))).length
@@ -299,6 +383,8 @@ export const test = base.extend<{ app: App }, { consumer: { dir: string; server:
         "/list",
         "/recipes",
         "/restless",
+        "/live",
+        "/many",
       ])
         await fetch(server.url + path)
       await use({ dir, server })

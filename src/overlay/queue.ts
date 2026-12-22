@@ -1,8 +1,8 @@
 import { normalizeText } from "../shared/protocol"
 import { foldChange } from "../runtime/diff"
 import { ownText, toViewport } from "../runtime/snapshot"
-import type { TargetChange } from "../runtime/types"
-import { noteOf, recipeOf } from "./describe"
+import type { Shift, TargetChange } from "../runtime/types"
+import { noteOf, recipeOf, type Recipe } from "./describe"
 import { MOVE_DURATION, playMove } from "./move"
 import {
   playAppear,
@@ -18,6 +18,15 @@ import {
 import type { Overlay, Stage } from "./root"
 import { playStyle, STYLE_DURATION } from "./style"
 import { Clock } from "./timing"
+import {
+  followersOf,
+  joinShifts,
+  placeOf,
+  rideOf,
+  travelOf,
+  type Travel,
+  type Vector,
+} from "./travel"
 import { holdText, playText, textDuration } from "./typing"
 
 /** Longest wait behind earlier edits. */
@@ -25,6 +34,16 @@ const BUDGET = 2000
 const MIN_SPEED = 0.6
 const HIGHLIGHT_DURATION = 700
 const RESTYLE_DURATION = 900
+/** When the motion of a cue begins and how long it takes. What was pushed aside moves then. */
+const MOTION: Partial<Record<Recipe, [number, number]>> = {
+  // Room is made before a new element shows, and taken after a removed one has faded.
+  appear: [250, 250],
+  leave: [400, 300],
+  text: [450, 500],
+  move: [450, 500],
+  resize: [400, 400],
+}
+const EASE_BOTH = "ease-in-out"
 
 export type Group = {
   changes: TargetChange[]
@@ -33,6 +52,8 @@ export type Group = {
   /** Outline only. Used when a full replay would rewind the page. */
   brief: boolean
   op?: string
+  /** Everything that stands somewhere else since these changes. */
+  shifts?: Shift[]
 }
 
 type Item = {
@@ -43,7 +64,13 @@ type Item = {
   /** Items of one edit share a batch and play together. */
   batch: number
 }
-type Running = { item: Item; controller: AbortController; endsAt: number }
+type Running = { item: Item; stage: Stage; controller: AbortController; endsAt: number }
+
+/** Room is made before anything new shows, whatever else the edit did. */
+function motionOf(items: Item[]): [number, number] {
+  const recipes = items.map((item) => recipeOf(item.change))
+  return MOTION[recipes.includes("appear") ? "appear" : recipes[0]!] ?? [250, 400]
+}
 
 function durationOf({ change, label, brief }: Item): number {
   if (brief || !label) return HIGHLIGHT_DURATION
@@ -65,8 +92,24 @@ export class Player {
   private batches = 0
   private speed = 1
   private suggestion: { op: string; stage: Stage } | null = null
+  /** Real elements kept in their old look for edits that wait for their turn. */
+  private waiting = new Map<Item, Travel>()
+  /** Real elements of the cues that are playing. */
+  private moving = new Set<Travel>()
+  /** By batch: what the edit pushed aside, first as measured and then held where it stood. */
+  private shifts = new Map<number, Shift[]>()
+  private followers = new Map<number, Travel>()
+  /** By batch and uid: how far a cue starts from where it is measured. */
+  private rides = new Map<number, Map<string, Vector>>()
+  /** Batches whose shifts have been turned into followers. */
+  private held = new Set<number>()
+  private following: AbortController | null = null
+  private playing = 0
+  private measuring = 0
   private reduced = matchMedia("(prefers-reduced-motion: reduce)")
   resolve: (uid: string) => Element | undefined = () => undefined
+  /** The earlier value of a text node, where the page was seen to rewrite one. */
+  oldText: (node: Text) => string | undefined = () => undefined
 
   constructor(private overlay: Overlay) {
     window.addEventListener("keydown", (event) => event.key === "Escape" && this.cancel(), {
@@ -76,15 +119,17 @@ export class Player {
     this.reduced.addEventListener("change", () => this.cancel())
   }
 
-  play({ changes, label, brief, op }: Group) {
+  play({ changes, label, brief, op, shifts }: Group) {
     if (changes.length === 0) return
     this.clearSuggestion()
     const batch = ++this.batches
+    const replaced = new Set<number>()
     for (const change of changes) {
       const item: Item = { change, label, brief, op, batch }
       const index = this.pending.findIndex((other) => other.change.uid === change.uid)
       if (index >= 0) {
         const folded = foldChange(this.pending[index]!.change, change)
+        replaced.add(this.pending[index]!.batch)
         this.pending.splice(index, 1)
         if (folded) this.pending.push({ ...item, change: folded })
         continue
@@ -93,6 +138,13 @@ export class Player {
       for (const { item, controller } of this.running)
         if (item.change.uid === change.uid) controller.abort()
       this.pending.push(item)
+    }
+    if (shifts && label && !brief) {
+      // An edit that is shown as part of this one leaves behind what it pushed aside.
+      const older = [...replaced]
+        .filter((other) => !this.pending.some((item) => item.batch === other))
+        .map((other) => this.shifts.get(other) ?? [])
+      this.shifts.set(batch, [...older, shifts].reduce(joinShifts))
     }
     this.budget()
     this.syncHolds()
@@ -118,16 +170,103 @@ export class Player {
     for (const { controller } of active) controller.abort()
   }
 
+  /**
+   * Shows the page as it really is until the returned function is called. Whoever measures
+   * the page needs this, because a cue may be holding elements in their old look.
+   */
+  suspend(): () => void {
+    const all = () => [...this.waiting.values(), ...this.moving, ...this.followers.values()]
+    if (this.measuring++ === 0) for (const travel of all()) travel.show(true)
+    let done = false
+    return () => {
+      if (done) return
+      done = true
+      if (--this.measuring === 0) for (const travel of all()) travel.show(false)
+    }
+  }
+
   /** Without this, waiting edits would show their result, jump back and then play. */
   private syncHolds() {
-    const holds = this.pending.flatMap(({ change, label, brief }) => {
+    const resume = this.suspend()
+    for (const [item, travel] of this.waiting) {
+      if (this.pending.includes(item)) continue
+      travel.end()
+      this.waiting.delete(item)
+    }
+    for (const item of this.pending) {
+      if (this.waiting.has(item) || item.brief || !item.label || this.reduced.matches) continue
+      const travel = travelOf(item.change, this.resolve)
+      if (!travel) continue
+      travel.show(true)
+      this.waiting.set(item, travel)
+    }
+    const full = (batch: number) =>
+      this.pending.filter((item) => item.batch === batch && !item.brief && item.label)
+    for (const batch of this.shifts.keys())
+      if (batch !== this.playing && full(batch).length === 0) this.drop(batch)
+    for (const [batch, shifts] of this.shifts) {
+      if (this.held.has(batch) || batch === this.playing || this.reduced.matches) continue
+      this.held.add(batch)
+      const items = full(batch)
+      const travels = items.flatMap((item) => this.waiting.get(item) ?? [])
+      const targets = items.flatMap((item) => {
+        const { change } = item
+        // What is gone has no element. Its uid may by now stand for another one.
+        const element = recipeOf(change) === "leave" ? undefined : this.resolve(change.uid)
+        if (!element || element === document.body) return []
+        return [{ uid: change.uid, element, place: placeOf(change, this.waiting.has(item)) }]
+      })
+      const { travel, rides } = followersOf(shifts, targets, travels, this.resolve)
+      this.rides.set(batch, rides)
+      travel?.show(true)
+      if (travel) this.followers.set(batch, travel)
+    }
+    const holds = this.pending.flatMap(({ change, label, brief, batch }) => {
       const text = change.actions.find((action) => action.kind === "text")
       const target = this.resolve(change.uid)
       if (text?.kind !== "text" || !target || !label || brief || this.reduced.matches) return []
       if (ownText(target) !== normalizeText(text.after)) return []
-      return holdText(target, text.before, text.after) ?? []
+      const { height } = change.before.rect
+      const hold = holdText(target, text.before, text.after, height, this.oldText)
+      const ride = this.rides.get(batch)?.get(change.uid)
+      if (hold && ride) hold.style.translate = `${ride.x}px ${ride.y}px`
+      return hold ?? []
     })
     this.overlay.holds.replaceChildren(...holds)
+    resume()
+  }
+
+  private drop(batch: number) {
+    this.followers.get(batch)?.end()
+    this.followers.delete(batch)
+    this.shifts.delete(batch)
+    this.rides.delete(batch)
+    this.held.delete(batch)
+  }
+
+  /** What the edit pushed aside makes room while the cues of the edit move. */
+  private async follow(batch: number, items: Item[]) {
+    const rides = this.rides.get(batch)
+    const travels = this.running.flatMap(({ item, stage }) => {
+      const ride = items.includes(item) ? rides?.get(item.change.uid) : undefined
+      return ride ? [rideOf(stage.layers, ride)] : []
+    })
+    const followers = this.followers.get(batch)
+    if (followers) travels.push(followers)
+    const controller = new AbortController()
+    this.following = controller
+    const clock = new Clock(controller.signal, this.speed)
+    const [delay, duration] = motionOf(items)
+    try {
+      if (travels.length === 0) return
+      await clock.wait(delay)
+      await Promise.all(travels.map((travel) => travel.run(clock, duration, EASE_BOTH)))
+    } catch {
+      // Cancelled with the cues.
+    } finally {
+      for (const travel of travels) travel.end()
+      this.drop(batch)
+    }
   }
 
   private async drain() {
@@ -136,12 +275,17 @@ export class Player {
       const { batch } = this.pending[0]!
       const items = this.pending.filter((item) => item.batch === batch)
       this.pending = this.pending.filter((item) => item.batch !== batch)
+      this.playing = batch
       // A removed element cannot be resolved, yet it may be the only thing to name.
       const first = items.find((item) => this.resolve(item.change.uid)) ?? items[0]
+      // Every cue measures where things really are, before any element goes back to its old look.
+      const resume = this.suspend()
       const cues = items.map((item) => this.perform(item, item === first))
       // Every cue has drawn its own cover by now, so the holds can go without a flash.
       this.syncHolds()
-      await Promise.all(cues)
+      resume()
+      await Promise.all([...cues, this.follow(batch, items)])
+      this.playing = 0
     }
     this.draining = false
   }
@@ -149,14 +293,25 @@ export class Player {
   private async perform(item: Item, named: boolean) {
     const controller = new AbortController()
     const endsAt = performance.now() + durationOf(item) * this.speed
-    const running: Running = { item, controller, endsAt }
-    this.running.push(running)
     const stage = this.overlay.stage(named && item.label !== null)
+    const running: Running = { item, stage, controller, endsAt }
+    this.running.push(running)
     stage.cursor.note(noteOf(item.change, recipeOf(item.change)))
+    const travel = this.waiting.get(item)
+    if (travel) {
+      this.waiting.delete(item)
+      this.moving.add(travel)
+    }
     // Removing on abort keeps cancellation synchronous.
-    controller.signal.addEventListener("abort", () => stage.remove(), { once: true })
+    const clear = () => {
+      stage.remove()
+      if (!travel) return
+      travel.end()
+      this.moving.delete(travel)
+    }
+    controller.signal.addEventListener("abort", clear, { once: true })
     try {
-      await this.present(item, stage, new Clock(controller.signal, this.speed))
+      await this.present(item, stage, new Clock(controller.signal, this.speed), travel)
     } catch (error) {
       // Playback must never surface in the host page. Aborts are expected.
       if (!controller.signal.aborted) console.debug("[hotpaint] cue skipped:", error)
@@ -166,16 +321,21 @@ export class Player {
     }
   }
 
-  private async present({ change, label, brief }: Item, stage: Stage, clock: Clock) {
+  private async present(
+    { change, label, brief }: Item,
+    stage: Stage,
+    clock: Clock,
+    travel: Travel | undefined,
+  ) {
     const recipe = recipeOf(change)
     const still = brief || !label || this.reduced.matches
     // These two have no element to measure: one is gone, the other is the whole page.
     if (recipe === "leave") {
       const leave = change.actions.find((action) => action.kind === "leave")
-      if (leave?.kind === "leave") await playLeave(stage, toViewport(leave.rect), clock, still)
+      if (leave?.kind === "leave") await playLeave(stage, change, clock, still)
       return
     }
-    if (recipe === "page") return playPage(stage, clock)
+    if (recipe === "page") return playPage(stage, clock, still ? undefined : travel)
 
     const target = this.resolve(change.uid)
     if (!target || ownText(target) !== normalizeText(change.after.text)) return
@@ -185,6 +345,7 @@ export class Player {
 
     // The page's own animation is the cue. Hotpaint only says where it is.
     if (still || drifted || recipe === "standback") {
+      travel?.end()
       stage.selection.show(box)
       if (label) stage.cursor.label(box.x, box.y)
       await clock.wait(HIGHLIGHT_DURATION - 150)
@@ -192,16 +353,16 @@ export class Player {
       return
     }
     const text = change.actions.find((action) => action.kind === "text")
-    if (text?.kind === "text") return playText(stage, target, text.before, text.after, clock)
-    if (recipe === "appear") return playAppear(stage, target, clock)
-    if (recipe === "reflow") return playReflow(stage, target, change, clock)
-    if (recipe === "transform") return playTransform(stage, target, change, clock)
-    if (recipe === "spacing") return playSpacing(stage, target, change, clock)
-    if (recipe === "move") return playMove(stage, target, change, clock)
-    if (recipe === "restyle") return playRestyle(stage, target, change, clock)
-    if (recipe === "resize") return playResize(stage, change, clock)
+    if (text?.kind === "text") return playText(stage, target, change, clock, travel, this.oldText)
+    if (recipe === "appear") return playAppear(stage, target, clock, travel)
+    if (recipe === "reflow") return playReflow(stage, target, change, clock, travel)
+    if (recipe === "transform") return playTransform(stage, target, change, clock, travel)
+    if (recipe === "spacing") return playSpacing(stage, target, change, clock, travel)
+    if (recipe === "move") return playMove(stage, target, change, clock, travel)
+    if (recipe === "restyle") return playRestyle(stage, target, change, clock, travel)
+    if (recipe === "resize") return playResize(stage, target, change, clock, travel)
     if (recipe === "sweep") return playSweep(stage, target, clock)
-    return playStyle(stage, target, change, clock)
+    return playStyle(stage, target, change, clock, travel)
   }
 
   /** Tentative outline before the edit is confirmed. Never shows the pointer. */
@@ -224,16 +385,16 @@ export class Player {
     this.suggestion = null
   }
 
-  cancelOperation(op: string) {
-    this.release(op)
-    this.pending = this.pending.filter((item) => item.op !== op)
-    this.syncHolds()
-    for (const { item, controller } of this.running) if (item.op === op) controller.abort()
-  }
-
   cancel() {
     this.pending = []
     this.suggestion = null
+    for (const travel of [...this.waiting.values(), ...this.followers.values()]) travel.end()
+    this.waiting.clear()
+    this.followers.clear()
+    this.shifts.clear()
+    this.rides.clear()
+    this.held.clear()
+    this.following?.abort()
     for (const { controller } of this.running) controller.abort()
     this.overlay.clear()
   }

@@ -1,4 +1,6 @@
+import type { TargetChange } from "../runtime/types"
 import {
+  blockCover,
   measureText,
   maskFor,
   surfaceOf,
@@ -8,6 +10,7 @@ import {
 } from "./facsimile"
 import type { Stage } from "./root"
 import type { Clock } from "./timing"
+import type { Travel } from "./travel"
 
 /** Splitting these would break shaping or visual order. */
 const JOINED_SCRIPT =
@@ -62,30 +65,58 @@ export function cover(
   return { mask, line, old: span, origin, metrics }
 }
 
+/** The earlier value of a text node, where one was seen to change. */
+export type OldText = (node: Text) => string | undefined
+
 const canSplit = (units: string[] | null): units is string[] =>
   units !== null && units.length <= MAX_GRAPHEMES
 
-/** Keeps the old text in place until this edit is played. Null when it could not be typed. */
-export const holdText = (target: Element, before: string, after: string) =>
-  canSplit(graphemes(after)) ? (cover(target, before)?.mask ?? null) : null
+/** Keeps the old text in place until this edit is played. Null when it cannot be drawn. */
+export const holdText = (
+  target: Element,
+  before: string,
+  after: string,
+  oldHeight: number,
+  oldOf?: OldText,
+) =>
+  (canSplit(graphemes(after)) ? cover(target, before)?.mask : null) ??
+  blockCover(target, before, oldHeight, oldOf)
 
 /** Select the old text, then reveal the final text in its final position. */
 export async function playText(
   stage: Stage,
   target: Element,
-  before: string,
-  after: string,
+  change: TargetChange,
   clock: Clock,
+  travel?: Travel,
+  oldOf?: OldText,
 ) {
+  const text = change.actions.find((action) => action.kind === "text")
+  if (text?.kind !== "text") return
+  const { before, after } = text
   const units = graphemes(after)
   const covered = canSplit(units) ? cover(target, before) : null
   const box = target.getBoundingClientRect()
 
   if (!covered || !units) {
-    // Complex text keeps its real rendering. Only the outline and pointer move.
+    // Text of several lines, or in a script that cannot be split, is not typed. The old
+    // text fades into the new one, or only the outline and pointer show where it is.
+    const block = blockCover(target, before, change.before.rect.height, oldOf)
+    if (block) stage.proxies.append(block)
+    // With the old words in place, the outline starts around them and follows the new ones.
+    const { width, height } = change.before.rect
+    const from = block ? { x: box.x, y: box.y, width, height } : box
     await stage.cursor.moveTo(box.left + Math.min(24, box.width / 2), box.top + 8, 300, clock)
-    stage.selection.show(box, true)
-    await clock.wait(650)
+    stage.selection.show(from, true)
+    await clock.wait(150)
+    await Promise.all([
+      stage.selection.moveTo(from, box, 500, clock, "ease-in-out"),
+      travel?.run(clock, 500, "ease-in-out"),
+      block
+        ? clock.animate(block, [{ opacity: 1 }, { opacity: 0 }], 500, "ease-in-out")
+        : clock.wait(500),
+    ])
+    block?.remove()
     await stage.selection.fade(clock)
     return
   }
@@ -117,11 +148,15 @@ export async function playText(
 
   const duration = after.length > LONG_TEXT ? 800 : 500
   const started = performance.now()
+  void travel?.run(clock, duration, "ease-in-out").catch(() => {})
   for (let count = 0; count <= units.length; count++) {
     shown.textContent = units.slice(0, count).join("")
     rest.textContent = units.slice(count).join("")
+    // The line may be on its way together with the element. The pointer goes with both.
+    const ridden = mask.getBoundingClientRect().left - origin.x
     const edge =
-      count === 0 ? rest.getBoundingClientRect().left : shown.getBoundingClientRect().right
+      (count === 0 ? rest.getBoundingClientRect().left : shown.getBoundingClientRect().right) -
+      ridden
     caret.style.left = `${edge - origin.x}px`
     void stage.cursor.moveTo(edge + 4, baseline, 60, clock, "linear").catch(() => {})
     const due = started + clock.ms((duration * (count + 1)) / (units.length + 1))

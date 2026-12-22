@@ -2,13 +2,22 @@ import { toViewport } from "../runtime/snapshot"
 import { MORPH_NAMES, type TargetChange } from "../runtime/types"
 import { boxFacsimile, isOpaque, maskFor, measureText, surfaceOf } from "./facsimile"
 import type { Stage } from "./root"
-import { playSweep } from "./recipes"
+import { playLive, playSweep } from "./recipes"
 import type { Clock } from "./timing"
+import type { Travel } from "./travel"
 
 export const STYLE_DURATION = 800
 
 /** Preview a paint or size change on top of the already updated element. */
-export async function playStyle(stage: Stage, target: Element, change: TargetChange, clock: Clock) {
+export async function playStyle(
+  stage: Stage,
+  target: Element,
+  change: TargetChange,
+  clock: Clock,
+  travel?: Travel,
+) {
+  // No copy shows this change, so the element itself does.
+  if (travel) return playLive(stage, target, change, clock, travel)
   const from = toViewport(change.before.rect)
   const to = toViewport(change.after.rect)
   const changed = new Set(
