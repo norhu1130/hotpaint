@@ -45,6 +45,14 @@ const results = await Promise.all([
     // The plugin is the module itself.
     footer: { js: "module.exports = module.exports.default" },
   }),
+  build({
+    ...node,
+    entryPoints: ["src/vite/index.ts"],
+    outfile: "dist/vite.cjs",
+    external: ["bufferutil", "utf-8-validate"],
+    mainFields: ["module", "main"],
+    footer: { js: "module.exports = module.exports.default" },
+  }),
 ])
 
 // The licenses of bundled packages ask for their notice in every copy.
@@ -70,4 +78,8 @@ await writeFile(
 )
 
 await writeFile(`${root}/dist/client.d.ts`, "export {}\n")
+await writeFile(
+  `${root}/dist/vite.d.ts`,
+  'export default function hotpaint(): { name: string; apply: "serve" }\n',
+)
 await chmod(`${root}/dist/cli.cjs`, 0o755)

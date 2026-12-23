@@ -7,6 +7,7 @@ import {
   removeClientBlock,
   removeHooks,
   setDevScript,
+  upgradeClientBlock,
 } from "../../src/cli/managed"
 import { CLAUDE, HOOK_EVENTS, hookEntry, TARGETS } from "../../src/cli/agents"
 import { lstatSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
@@ -35,6 +36,20 @@ describe("client block", () => {
     expect(removeClientBlock(added.replace("void ", "await ")).state).toBe("conflict")
     expect(removeClientBlock("a()\n").state).toBe("absent")
   })
+})
+
+test("the block of an earlier version is replaced and removed", () => {
+  const former = [
+    "// hotpaint:begin",
+    'if (process.env.NODE_ENV === "development") {',
+    '  void import("hotpaint/client")',
+    "}",
+    "// hotpaint:end",
+  ].join("\r\n")
+  const text = `a()\r\n\r\n${former}\r\n`
+  expect(upgradeClientBlock(text)).toBe(addClientBlock("a()\r\n"))
+  expect(removeClientBlock(text)).toEqual({ text: "a()\r\n", state: "removed" })
+  expect(upgradeClientBlock(addClientBlock(""))).toBe(addClientBlock(""))
 })
 
 describe("hooks", () => {

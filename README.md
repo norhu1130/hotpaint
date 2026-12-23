@@ -4,11 +4,11 @@
 
 <h1 align="center">Hotpaint</h1>
 
-<p align="center"><strong>Watch your AI design in real time.</strong></p>
+<p align="center"><strong>Watch your AI design.</strong></p>
 
 <p align="center">
   Your agent says it's done. But what changed on the page?<br />
-  Hotpaint puts your agent's cursor into your running Next.js app.
+  Hotpaint puts your agent's cursor into your running Next.js or Vite app.
 </p>
 
 <p align="center">
@@ -33,7 +33,7 @@
 
 ## Quick start
 
-In your Next.js app:
+In your Next.js app, or your React app with Vite:
 
 ```sh
 npx hotpaint init
@@ -73,8 +73,9 @@ Everything stays on your machine. There is no telemetry, and production builds c
 
 ## Good to know
 
-- Hotpaint needs Next.js 16 with the App Router. It is tested on macOS, not yet on Windows or Linux.
+- Hotpaint needs Next.js 16 with the App Router, or Vite 6 to 8 with React. It is tested on macOS, not yet on Windows or Linux.
 - It tells whose edit it is by time. If you save a file while your agent is working, your change can carry the agent's name.
+- It stays off in browsers that a program controls, so an agent that checks its work on a screenshot sees the finished page.
 - It animates what is in view. When it cannot tell what changed, you get a plain outline or nothing.
 
 [All known limits](docs/LIMITS.md)

@@ -1,3 +1,4 @@
+import { turnOn } from "./base"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { App, type Sample, center, count, expect, test } from "./app"
@@ -332,6 +333,7 @@ test("E18 a lost bridge and a bare next dev leave the page working", async ({ br
   copyApp(TEMPLATE, dir)
   const open = async (server: Server) => {
     const page = await browser.newPage()
+    await turnOn(page)
     const app = new App(dir, server, page)
     await page.addInitScript(() => Object.assign(window, { samples: [] }))
     await page.goto(server.url)

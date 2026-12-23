@@ -132,3 +132,19 @@ test("a file that is too large to compare is still reported, every time", async 
   writeFileSync(join(root, "app/page.tsx"), `${large}y`)
   expect((await until(2))[1]).toMatchObject({ file: "app/page.tsx", removed: [], added: [] })
 })
+
+test("translations and articles count, settings and notes for developers do not", async () => {
+  const { root, seen, until } = await project()
+  mkdirSync(join(root, "messages"))
+  writeFileSync(join(root, "messages/ko.json"), '{ "title": "\\uc548\\ub155 \\"you\\"" }')
+  expect((await until(1))[0]).toMatchObject({ kind: "markup" })
+  expect(seen[0]!.added).toContain('t:안녕 "you"')
+  writeFileSync(join(root, "app/post.md"), "# A **bold** title\n\n- See [the docs](/docs)\n")
+  expect((await until(2))[1]!.added).toEqual(
+    expect.arrayContaining(["t:A bold title", "t:See the docs"]),
+  )
+  for (const file of ["package.json", "tsconfig.app.json", "AGENTS.md", "README.md"])
+    writeFileSync(join(root, file), "{}")
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  expect(seen).toHaveLength(2)
+})

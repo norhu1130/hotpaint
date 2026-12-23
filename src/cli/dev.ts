@@ -1,9 +1,8 @@
 import { spawn } from "node:child_process"
 import { constants } from "node:os"
 import { stripVTControlCharacters } from "node:util"
-import { startBridge, type Bridge } from "../server/bridge"
-import { isLive, readDiscovery, removeDiscovery, writeDiscovery } from "../server/discovery"
-import { findNext, UserError } from "./project"
+import { closeBridge, openBridge } from "../server/open"
+import { findPackage, UserError } from "./project"
 
 const LOCAL_URL = /Local:\s+http:\/\/[^\s:/]+:(\d+)/
 /** A terminal already delivers Ctrl+C to the child. Step in only if it does not react. */
@@ -11,8 +10,10 @@ const SIGNAL_GRACE = 1500
 
 export async function dev(root: string, command: string[]): Promise<number> {
   if (command[0] !== "next" || command[1] !== "dev")
-    throw new UserError("Usage: hotpaint dev -- next dev [options]")
-  const next = findNext(root)
+    throw new UserError(
+      "Usage: hotpaint dev -- next dev [options]. An app with Vite is started as usual.",
+    )
+  const next = findPackage(root, "next")
   if (!next)
     throw new UserError(
       "Next.js is not installed here. Install the packages of this project first.",
@@ -62,32 +63,6 @@ export async function dev(root: string, command: string[]): Promise<number> {
       resolve(code ?? 128 + (signal ? constants.signals[signal] : 0)),
     )
   })
-  if (bridge) {
-    removeDiscovery(root, bridge.run)
-    await bridge.close()
-  }
+  if (bridge) await closeBridge(root, bridge)
   return status
-}
-
-/** A bridge problem must leave the app usable, so only a duplicate run is fatal. */
-async function openBridge(root: string): Promise<Bridge | null> {
-  let bridge: Bridge | null = null
-  try {
-    bridge = await startBridge(root)
-    const { run, port, token } = bridge
-    const discovery = { v: 1 as const, run, port, token, pid: process.pid }
-    if (writeDiscovery(root, discovery)) return bridge
-    const other = readDiscovery(root)
-    if (other && (await isLive(other)))
-      throw new UserError("Hotpaint is already running for this project.")
-    if (other) removeDiscovery(root, other.run)
-    if (writeDiscovery(root, discovery)) return bridge
-    throw new Error("another process is using the runtime folder")
-  } catch (error) {
-    await bridge?.close()
-    if (error instanceof UserError) throw error
-    const reason = error instanceof Error ? error.message : String(error)
-    console.warn(`[hotpaint] Starting without Claude events: ${reason}`)
-    return null
-  }
 }

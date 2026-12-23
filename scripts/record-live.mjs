@@ -161,6 +161,12 @@ watch(join(app, "app"), { recursive: true }, (_, name) => {
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
 await page.addInitScript(() => {
+  try {
+    // Hotpaint stays out of automated browsers otherwise.
+    localStorage.setItem("hotpaint:motion", "on")
+  } catch {}
+})
+await page.addInitScript(() => {
   window.samples = []
   const shown = (node) => node && getComputedStyle(node).display !== "none"
   const read = () => {

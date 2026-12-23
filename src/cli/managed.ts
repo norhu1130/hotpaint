@@ -8,6 +8,17 @@ const BLOCK_END = "// hotpaint:end"
 export const CLIENT_BLOCK = [
   BLOCK_BEGIN,
   'if (process.env.NODE_ENV === "development") {',
+  // A deployment may leave out dev dependencies and still check the types.
+  "  // eslint-disable-next-line",
+  "  // @ts-ignore: only installed for development",
+  '  void import("hotpaint/client")',
+  "}",
+  BLOCK_END,
+].join("\n")
+/** What earlier versions wrote. */
+const FORMER_BLOCK = [
+  BLOCK_BEGIN,
+  'if (process.env.NODE_ENV === "development") {',
   '  void import("hotpaint/client")',
   "}",
   BLOCK_END,
@@ -27,12 +38,20 @@ export function addClientBlock(text: string): string {
 export const hasClientBlock = (text: string) =>
   text.includes(BLOCK_BEGIN) || text.includes("hotpaint/client")
 
+/** The block of an earlier version in its place. The text itself when there is none. */
+export function upgradeClientBlock(text: string): string {
+  const eol = eolOf(text)
+  return text.replace(FORMER_BLOCK.replaceAll("\n", eol), () => CLIENT_BLOCK.replaceAll("\n", eol))
+}
+
 export function removeClientBlock(text: string): Removal {
   if (!hasClientBlock(text)) return { text, state: "absent" }
   const eol = eolOf(text)
-  const block = CLIENT_BLOCK.replaceAll("\n", eol)
-  const start = text.indexOf(block)
-  if (start < 0) return { text, state: "conflict" }
+  const block = [CLIENT_BLOCK, FORMER_BLOCK]
+    .map((known) => known.replaceAll("\n", eol))
+    .find((known) => text.includes(known))
+  const start = block === undefined ? -1 : text.indexOf(block)
+  if (block === undefined) return { text, state: "conflict" }
   let head = text.slice(0, start)
   let tail = text.slice(start + block.length)
   // Take back the blank line and line ending that came with the block.

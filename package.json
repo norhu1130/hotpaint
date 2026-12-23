@@ -1,7 +1,7 @@
 {
   "name": "hotpaint",
   "version": "0.1.0-alpha.0",
-  "description": "Watch your AI design in real time. Shows where Claude Code edits a running Next.js app.",
+  "description": "Watch your AI design. Shows where AI agents edit a running Next.js or Vite app.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -14,6 +14,10 @@
     "./client": {
       "types": "./dist/client.d.ts",
       "default": "./dist/client.js"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "default": "./dist/vite.cjs"
     },
     "./hook": "./dist/hook.cjs",
     "./opencode": "./dist/opencode.cjs",

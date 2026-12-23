@@ -118,6 +118,12 @@ try {
   })
   browser = await chromium.launch({ args: ["--force-device-scale-factor=2"] })
   const page = await browser.newPage({ viewport: SIZE, deviceScaleFactor: 2 })
+  await page.addInitScript(() => {
+    try {
+      // Hotpaint stays out of automated browsers otherwise.
+      localStorage.setItem("hotpaint:motion", "on")
+    } catch {}
+  })
   await page.goto(`${url}/ferry`)
   await page.getByText("Connected").waitFor()
   await wait(2500)

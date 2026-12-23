@@ -31,9 +31,27 @@ export const READ_ONLY = [
   "TodoWrite",
   "ToolSearch",
 ]
-/** The same for other agents, whose hooks are installed without a matcher. */
+/**
+ * Tools that write nothing themselves, whatever the matcher says. Some of them wait for the
+ * user or for a subagent, whose own tools report for themselves. Counted as writing, they would
+ * claim everything the user saves in the meantime.
+ */
 const READS = new Set([
   ...READ_ONLY,
+  "Agent",
+  "Task",
+  "AskUserQuestion",
+  "EnterPlanMode",
+  "ExitPlanMode",
+  "Monitor",
+  "SendMessage",
+  "Skill",
+  "TaskCreate",
+  "TaskGet",
+  "TaskList",
+  "TaskOutput",
+  "TaskStop",
+  "TaskUpdate",
   "read",
   "view",
   "glob",

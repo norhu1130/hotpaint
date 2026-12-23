@@ -56,6 +56,7 @@ export const EXCLUDED = [
   "svg *",
   "nextjs-portal",
   "next-route-announcer",
+  "vite-error-overlay",
   "hotpaint-overlay",
 ].join(",")
 
@@ -161,6 +162,12 @@ export class Registry {
     for (const element of found)
       if (!this.candidates.has(element)) this.intersection.observe(element)
     this.candidates = found
+  }
+
+  /** The element became something to follow, or stopped being it, since the last refresh. */
+  isStale(element: Element): boolean {
+    if (!element.isConnected || !element.matches(CANDIDATE)) return false
+    return this.candidates.has(element) !== (isCandidate(element) && !isExcluded(element))
   }
 
   /** uid of an element that has been read before. */

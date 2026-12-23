@@ -5,7 +5,7 @@ import { expect, test } from "vitest"
 import { HOOK_MATCHER } from "../../src/cli/agents"
 import { fileAlias, READ_ONLY, reduceHook } from "../../src/hooks/reduce"
 import { Owners } from "../../src/server/owners"
-import { tokenDelta } from "../../src/server/tokens"
+import { tokenDelta, tokensOf } from "../../src/server/tokens"
 import { graphemes } from "../../src/overlay/typing"
 import {
   fingerprint,
@@ -90,7 +90,7 @@ test("a tool that names a file counts only for a UI file that is not a dependenc
 test("any tool that can write is reported, with its time and without a file", () => {
   const tool = (tool_name: string, over = {}) =>
     reduceHook({ ...fixtures[0]!, tool_name, tool_input: { command: "x" }, ...over }, context)
-  for (const name of ["Bash", "Task", "mcp__files__write", "NotebookEdit"]) {
+  for (const name of ["Bash", "mcp__files__write", "NotebookEdit"]) {
     expect(tool(name)).toMatchObject({ tool: name, phase: "prepare", at: 1 })
     expect(tool(name)).not.toHaveProperty("file")
   }
@@ -228,4 +228,20 @@ test("a tool owns what changes while it runs", () => {
 test("graphemes stay whole and shaped scripts are not split", () => {
   expect(graphemes("만들기 👩🏽‍💻")).toEqual(["만", "들", "기", " ", "👩🏽‍💻"])
   expect(graphemes("مرحبا")).toBeNull()
+})
+
+test("a tool that waits for the user or a subagent claims nothing", () => {
+  for (const tool_name of ["AskUserQuestion", "ExitPlanMode", "Agent", "Task"])
+    expect(
+      reduceHook({ ...fixtures[0]!, tool_name, tool_input: {} }, context),
+      tool_name,
+    ).toBeNull()
+  expect(reduceHook({ ...fixtures[0]!, tool_name: "Bash", tool_input: {} }, context)).not.toBeNull()
+})
+
+test("text in the source is compared as the page shows it", () => {
+  expect([...tokensOf("<p>Don&apos;t &#8211; stop&hellip;</p>").keys()]).toContain(
+    "t:Don't – stop…",
+  )
+  expect([...tokensOf("const a = 'it\\'s'").keys()]).toContain("t:it's")
 })

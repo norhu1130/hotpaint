@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test"
+import { expect } from "@playwright/test"
+import { test } from "./base"
 import { createHash } from "node:crypto"
 import {
   chmodSync,
@@ -111,6 +112,39 @@ test("G2 existing hooks, instrumentation and later work survive", () => {
   expect(settings.permissions).toEqual({ allow: ["Bash(ls)"] })
   expect(Object.keys(settings.hooks)).toEqual(["PreToolUse"])
   expect(settings.hooks.PreToolUse).toHaveLength(1)
+})
+
+test("G2 another clone can be cleaned, checks its types without the package, and is told", async () => {
+  mustRun(dir, "npm", ["exec", "--package", TARBALL, "--", "hotpaint", "init", "--from", TARBALL])
+  // What is not in version control is missing there.
+  rmSync(path(".hotpaint"), { recursive: true })
+  rmSync(path(".claude"), { recursive: true, force: true })
+  for (const folder of [
+    ".codex",
+    ".cursor",
+    ".gemini",
+    ".agents",
+    ".github",
+    ".devin",
+    ".opencode",
+  ])
+    rmSync(path(folder), { recursive: true, force: true })
+  const server = await serve(dir, "npm", ["run", "dev"])
+  await server.stop()
+  expect(server.output()).toContain("No agent is connected in this folder")
+
+  const installed = path("node_modules/hotpaint")
+  renameSync(installed, `${installed}.away`)
+  const types = run(dir, "npx", ["tsc", "--noEmit", "--skipLibCheck"])
+  renameSync(`${installed}.away`, installed)
+  expect(types.output).not.toContain("hotpaint")
+
+  const result = remove()
+  expect(result.status, result.output).toBe(0)
+  expect(result.output).toContain("npm uninstall hotpaint")
+  expect(JSON.parse(read("package.json")).scripts.dev).toBe("next dev")
+  expect(existsSync(path("instrumentation-client.ts"))).toBe(false)
+  expect(remove().output).toContain("No Hotpaint setup found")
 })
 
 test("G2 fragments the user edited are kept and reported", () => {

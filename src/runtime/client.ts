@@ -3,18 +3,19 @@ import { Overlay, type Status } from "../overlay/root"
 import { Connection, type ConnectionState } from "./connection"
 import { Observer } from "./observer"
 
-// Next.js replaces these literal names at compile time. They are absent under bare `next dev`.
+// Next.js and the plugin for Vite replace these literal names. They are absent under bare `next dev`.
 const PORT = process.env.NEXT_PUBLIC_HOTPAINT_PORT
 const RUN = process.env.NEXT_PUBLIC_HOTPAINT_RUN
 
 const STORAGE_KEY = "hotpaint:motion"
 const SINGLETON = Symbol.for("hotpaint")
 
-function readPreference(): boolean {
+function readPreference(): "on" | "off" | null {
   try {
-    return localStorage.getItem(STORAGE_KEY) !== "off"
+    const value = localStorage.getItem(STORAGE_KEY)
+    return value === "on" || value === "off" ? value : null
   } catch {
-    return true
+    return null
   }
 }
 
@@ -39,10 +40,13 @@ async function pageReady() {
 }
 
 async function main() {
+  // An agent or a test that looks at the page must see it as it is. A cue keeps the old look
+  // for a moment, which would tell them that the edit did not work.
+  if (navigator.webdriver && readPreference() === null) return
   await pageReady()
   const overlay = new Overlay(() => setMotion(!motion))
   const player = new Player(overlay)
-  let motion = readPreference()
+  let motion = readPreference() !== "off"
   let observer: Observer | null = null
   let connection: Connection | null = null
 

@@ -3,8 +3,9 @@ import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { isLive, readDiscovery, readStatus } from "../server/discovery"
 import { CLAUDE, TARGETS, titleOf, usedAgents } from "./agents"
-import { clientFiles, hooksDisabled, supportOf } from "./init"
-import { hasClientBlock, hookState } from "./managed"
+import { appOf } from "./frameworks"
+import { hooksDisabled } from "./init"
+import { hookState } from "./managed"
 import { readManifest } from "./manifest"
 import { commandsOf, findManager } from "./packages"
 import { readPackage, readText } from "./project"
@@ -35,23 +36,18 @@ export async function doctor(root: string): Promise<boolean> {
   const init = `${say.hotpaint} init`
 
   console.log("App")
-  const support = supportOf(root, say.install)
-  if ("problem" in support) bad(support.problem)
-  else good(`Next.js ${support.version}`)
+  const app = appOf(root, pkg, say.install)
+  if ("problem" in app) bad(app.problem)
+  else good(`${app.framework.title} ${app.version}`)
   if ("problem" in manager) bad(manager.problem, "Until then, `init` and `remove` stop.")
   else good(`Package manager: ${manager.name}`)
 
   const version = installedVersion(root)
   if (version) good(`hotpaint ${version} is installed`)
   else bad("hotpaint is not installed", `Run \`${init}\`, or \`${say.install}\`.`)
-  if (
-    Object.values(pkg.scripts ?? {}).some((script) => /\bhotpaint dev -- next dev\b/.test(script))
-  )
-    good("A script starts Next.js through Hotpaint")
-  else bad("No script starts Next.js through Hotpaint", `Run \`${init}\`.`)
-  const client = clientFiles(root).find((file) => hasClientBlock(readText(join(root, file)) ?? ""))
-  if (client) good(`${client} loads Hotpaint`)
-  else bad("The page does not load Hotpaint", `Run \`${init}\`.`)
+  for (const { ok, text } of app.framework.inspect(root, pkg))
+    if (ok) good(text)
+    else bad(text, `Run \`${init}\`.`)
 
   const discovery = readDiscovery(root)
   const running = discovery !== null && (await isLive(discovery))

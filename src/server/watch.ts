@@ -1,9 +1,24 @@
 import { readdirSync, readFileSync, realpathSync, statSync, watch, type FSWatcher } from "node:fs"
-import { extname, join, relative, sep } from "node:path"
+import { basename, extname, join, relative, sep } from "node:path"
 import { linkedPackages } from "./packages"
 import { tokenDelta } from "./tokens"
 
-export const MARKUP_EXTENSIONS = new Set([".tsx", ".jsx", ".ts", ".js", ".mjs", ".mdx"])
+/** Files whose words can show up on the page, translations and articles included. */
+export const MARKUP_EXTENSIONS = new Set([
+  ".tsx",
+  ".jsx",
+  ".ts",
+  ".js",
+  ".mjs",
+  ".mdx",
+  ".md",
+  ".json",
+])
+/** For developers and agents, such as README.md and AGENTS.md. */
+const NOTES = /^[A-Z_-]+\.md$/
+/** Settings of tools, some of which an install or a type check rewrites. */
+const SETTINGS =
+  /^(package|package-lock|npm-shrinkwrap|components|vercel|turbo|[jt]sconfig.*)\.json$/
 export const STYLE_EXTENSIONS = new Set([".css", ".scss", ".sass", ".less"])
 /** Build output at the top of a package. Further down these are ordinary names, as of a route. */
 const OUTPUT_FOLDERS = new Set(["dist", "build", "out", "coverage"])
@@ -27,6 +42,7 @@ export type FileChange = {
 }
 
 export const kindOf = (file: string): "markup" | "style" | null => {
+  if (SETTINGS.test(basename(file)) || NOTES.test(basename(file))) return null
   const extension = extname(file).toLowerCase()
   if (STYLE_EXTENSIONS.has(extension)) return "style"
   return MARKUP_EXTENSIONS.has(extension) ? "markup" : null
@@ -98,7 +114,9 @@ export function watchProject(root: string, onChange: (change: FileChange) => voi
     remember(path, after)
     // A file seen for the first time has no known past: everything in it counts as new.
     const comparable = after !== undefined && (before !== undefined || !wasKnown)
-    const delta = comparable ? tokenDelta(before ?? "", after ?? "") : { removed: [], added: [] }
+    const delta = comparable
+      ? tokenDelta(before ?? "", after ?? "", /\.mdx?$/i.test(path))
+      : { removed: [], added: [] }
     onChange({ file: relative(root, path).split(sep).join("/"), at: Date.now(), kind, ...delta })
   }
   const watchers: FSWatcher[] = []

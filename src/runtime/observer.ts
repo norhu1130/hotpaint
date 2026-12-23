@@ -21,6 +21,9 @@ import type { Frame, Shift, TargetChange } from "./types"
 const QUIET = 120
 const MAX_QUIET = 600
 const MAX_SETTLE = 1500
+/** The same without an edit, and the pause after it when the page would not stand still. */
+const IDLE_SETTLE = 200
+const IDLE_PAUSE = 1000
 const SAMPLES = [150, 450, 900, 1800, 3200]
 const USER_WINDOW = 500
 const USER_DOUBT = 1500
@@ -89,10 +92,16 @@ export class Observer {
   /** A real DOM or stylesheet mutation is waiting to be settled. */
   private dirty = false
   private structureChanged = true
+  /** Elements whose own style was written. That concerns them alone. */
+  private restyled = new Set<Element>()
+  /** A page that moves all the time is measured again only then, unless there is an edit. */
+  private restUntil = 0
   private firstMutation = 0
   private lastMutation = 0
   private measuredAt = 0
   private rebaseline = false
+  /** The baseline is of another page. */
+  private moved = false
   private quietTimer = 0
   private expiryTimer = 0
   private sampleTimers = new Set<number>()
@@ -693,6 +702,7 @@ export class Observer {
     const url = location.pathname + location.search
     if (url === this.url) return
     this.url = url
+    this.moved = true
     this.tour.stop()
     this.suppressUntil = performance.now() + NAVIGATION_WINDOW
     this.arrivingUntil = performance.now() + ARRIVAL
@@ -711,7 +721,10 @@ export class Observer {
       if (record.type === "childList") {
         const nodes = [...record.addedNodes, ...record.removedNodes]
         if (nodes.every(isForeign)) continue
-        if (target.closest("head")) {
+        if (target.matches("style")) {
+          // Next.js swaps the element of a stylesheet, Vite writes new text into it.
+          this.structureChanged = true
+        } else if (target.closest("head")) {
           // Stylesheet swaps are how CSS edits arrive. Titles and scripts are irrelevant.
           if (!nodes.some((node) => node instanceof Element && node.matches("link,style"))) continue
           // New styles can give a plain box a background, which makes it a target.
@@ -724,7 +737,13 @@ export class Observer {
         if (!target.matches("link,style")) continue
         this.structureChanged = true
       } else if (isExcluded(target)) continue
-      else if (record.type === "attributes") this.structureChanged = true
+      else if (record.type === "attributes") {
+        // A custom property reaches what is inside as well.
+        const alone =
+          record.attributeName === "style" && !/--/.test(target.getAttribute("style") ?? "")
+        if (alone) this.restyled.add(target)
+        else this.structureChanged = true
+      }
       relevant = true
     }
     if (!relevant) return
@@ -773,6 +792,7 @@ export class Observer {
       const remaining = this.firstMutation + MAX_QUIET - performance.now()
       delay = Math.max(0, Math.min(Math.max(delay, 0), remaining))
     }
+    if (this.edits.open.length === 0) delay = Math.max(delay, this.restUntil - performance.now())
     this.quietTimer = window.setTimeout(() => void this.settle(), delay)
   }
 
@@ -781,16 +801,22 @@ export class Observer {
     this.settling = true
     try {
       const started = performance.now()
+      const idle = this.ready && !this.returning && !this.rebaseline
       let previous = this.capture()
       let next = previous
+      let still = false
       do {
         await nextFrame()
         if (this.disposed) return
         next = this.capture()
-        const still = sameFrame(previous, next) && !hasFiniteAnimation()
+        still = sameFrame(previous, next) && !hasFiniteAnimation()
         previous = next
         if (still) break
-      } while (performance.now() - started < MAX_SETTLE)
+      } while (
+        performance.now() - started <
+        (idle && this.edits.open.length === 0 ? IDLE_SETTLE : MAX_SETTLE)
+      )
+      this.restUntil = still ? 0 : performance.now() + IDLE_PAUSE
       this.commit(next)
     } finally {
       this.settling = false
@@ -803,10 +829,15 @@ export class Observer {
     // A cue may be holding an element in its old look. What counts is the page itself.
     const resume = this.player.suspend()
     try {
-      if (this.structureChanged) {
+      const { restyled } = this
+      if (
+        this.structureChanged ||
+        [...restyled].some((element) => this.registry.isStale(element))
+      ) {
         this.structureChanged = false
         this.registry.refresh()
       }
+      restyled.clear()
       this.measuredAt = performance.now()
       return this.registry.capture(this.revision)
     } finally {
@@ -828,6 +859,8 @@ export class Observer {
     const returning = this.returning
     this.returning = false
     const silent = this.rebaseline || !this.ready || now < this.suppressUntil
+    const comparable = this.ready && !this.moved
+    this.moved = false
     this.rebaseline = false
     if (!this.ready) this.readyAt = now
     if (returning) {
@@ -880,7 +913,10 @@ export class Observer {
     this.remember(frame, now)
     this.arrive()
     if (this.arrivals.length > 0) this.greet()
-    if (silent) return
+    if (silent) {
+      if (comparable) this.salvage(before, frame, now)
+      return
+    }
 
     const found = diffFrames(before, frame)
     const shifts = found.shifts ?? []
@@ -905,6 +941,28 @@ export class Observer {
     this.ring.push({ at: now, changes, counters, shifts })
     if (this.ring.length > RING) this.ring.shift()
     this.claim()
+  }
+
+  /**
+   * The user is clicking, typing or scrolling, so nothing is played. What an edit changed in
+   * that moment is kept, as far as the source says the same: the rest can be the user's doing.
+   */
+  private salvage(before: Frame, frame: Frame, now: number) {
+    const edits = this.edits.open.filter((edit) => isAgentOwner(edit.owner))
+    if (edits.length === 0) return
+    const changes = diffFrames(before, frame)
+    if (changes.length === 0) return
+    const since = Math.min(...edits.map((edit) => edit.receivedAt)) - LATE_WINDOW
+    const evidence = this.evidenceFor(changes, since)
+    const hits = this.ruleHits(changes)
+    const choice = choose(changes, edits, this.salt, evidence, hits, new Set())
+    if (!choice || choice.explained.length === 0) return
+    for (const edit of edits) edit.shown = choice.level
+    for (const { uid } of choice.explained) this.presented.set(uid, now)
+    this.keep(choice.explained, "certain", (change) =>
+      authorOf(change, edits, this.salt, evidence)!,
+    )
+    this.log(`${choice.explained.length} places changed while you were busy, kept as missed`)
   }
 
   /** Remember since when each visible text has been what it is. */
@@ -1025,7 +1083,7 @@ const comesOrGoes = (change: TargetChange) =>
 
 const isForeign = (node: Node) =>
   node instanceof Element &&
-  node.matches("hotpaint-overlay,nextjs-portal,next-route-announcer,script")
+  node.matches("hotpaint-overlay,nextjs-portal,next-route-announcer,vite-error-overlay,script")
 
 function sameFrame(a: Frame, b: Frame): boolean {
   if (a.size !== b.size) return false

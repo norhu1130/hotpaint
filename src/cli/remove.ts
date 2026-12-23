@@ -1,15 +1,47 @@
 import { existsSync, rmdirSync, rmSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { isLive, readDiscovery } from "../server/discovery"
 import { TARGETS } from "./agents"
-import { isEmptyObject, removeClientBlock, removeHooks, setDevScript } from "./managed"
+import { cleanClient, findClient, WRAPPER } from "./frameworks"
+import { hookState, isEmptyObject, missingHookKeys, removeHooks, setDevScript } from "./managed"
 import { deleteManifest, readManifest, writeManifest, type Manifest } from "./manifest"
 import { commandsOf, findManager, uninstall } from "./packages"
 import { readPackage, readText, UserError, writeText } from "./project"
 
-/** Undo only what `init` recorded. Returns false when something needs the user's attention. */
+/**
+ * What can be told without the record of `init`, which is not shared: in another clone of the
+ * project the script and the client file are there, and the record is not. Only what reads
+ * exactly as Hotpaint writes it counts. The package is left to the user.
+ */
+function findSetup(root: string): Manifest | null {
+  const manifest: Manifest = { v: 1 }
+  const dev = readPackage(root).scripts?.dev
+  if (dev?.startsWith(WRAPPER))
+    manifest.script = { previous: dev.slice(WRAPPER.length), managed: dev }
+  const file = findClient(root)
+  if (file) manifest.client = { file, created: true }
+  for (const target of TARGETS) {
+    if (!["ready", "outdated"].includes(hookState(target, readText(join(root, target.file)))))
+      continue
+    const createdKeys = target.kind === "entries" ? missingHookKeys("", target) : []
+    manifest.agents = {
+      ...manifest.agents,
+      [target.id]: { created: true, folders: foldersOf(target.file), createdKeys },
+    }
+  }
+  return manifest.script || manifest.client || manifest.agents ? manifest : null
+}
+
+function foldersOf(file: string): string[] {
+  const folders: string[] = []
+  for (let folder = dirname(file); folder !== "."; folder = dirname(folder)) folders.push(folder)
+  return folders
+}
+
+/** Undo only what `init` did. Returns false when something needs the user's attention. */
 export async function remove(root: string): Promise<boolean> {
-  const manifest = readManifest(root)
+  const recorded = readManifest(root)
+  const manifest = recorded ?? findSetup(root)
   if (!manifest) {
     console.log("No Hotpaint setup found here. Nothing to remove.")
     return true
@@ -38,10 +70,10 @@ export async function remove(root: string): Promise<boolean> {
     const { file, created } = manifest.client
     const path = join(root, file)
     const text = readText(path)
-    const result = text === null ? null : removeClientBlock(text)
+    const result = text === null ? null : cleanClient(file, text)
     if (result?.state === "conflict") {
       left.client = manifest.client
-      conflicts.push(`${file}: the Hotpaint block was edited. Delete it by hand.`)
+      conflicts.push(`${file}: the part of Hotpaint was edited. Delete it by hand.`)
     } else if (result?.state === "removed") {
       if (created && result.text.trim() === "") rmSync(path)
       else writeText(path, result.text)
@@ -97,6 +129,11 @@ export async function remove(root: string): Promise<boolean> {
 
   if (conflicts.length === 0) {
     deleteManifest(root)
+    if (!recorded && readPackage(root).devDependencies?.hotpaint !== undefined) {
+      const manager = findManager(root)
+      const by = commandsOf("problem" in manager ? "npm" : manager.name).remove
+      console.log(`The package is still installed. Remove it with \`${by}\`.`)
+    }
     console.log("Hotpaint is removed.")
     return true
   }

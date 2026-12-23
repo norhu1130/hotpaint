@@ -260,3 +260,38 @@ test("E68 Escape and the button stop, and the rest is kept", async ({ app }) => 
   await app.page.getByRole("button", { name: "Stop", exact: true }).click()
   await stopped("Show 1 missed edit")
 })
+
+test("E69 an edit that lands while the user clicks is kept as missed", async ({ app }) => {
+  await app.open("/live")
+  const edit = write(app, ["A line below everything", "Edited during a click"])
+  for (let i = 0; i < 12; i++) {
+    await app.page.mouse.click(900, 600)
+    await app.page.waitForTimeout(80)
+  }
+  await edit
+  await expect(app.page.locator("#below")).toHaveText("Edited during a click")
+  await expect(show(app)).toHaveText("Show 1 missed edit")
+  await app.page.waitForTimeout(600)
+  const from = (await app.samples()).length
+  await show(app).click()
+  expect((await rest(app, from)).some((s) => s.marked === "A line below everything")).toBe(true)
+})
+
+test("E70 a browser that a program controls shows the page as it is", async ({ app }) => {
+  await app.page.addInitScript(() => localStorage.removeItem("hotpaint:motion"))
+  await app.page.goto(`${app.server.url}/live`)
+  await app.page.waitForTimeout(2500)
+  await write(app, ["width: 200, height: 40", "width: 420, height: 40"])
+  const sized = app.page.locator("#sized")
+  await expect(sized).toHaveAttribute("style", /width: ?420px/)
+  expect((await sized.boundingBox())!.width).toBe(420)
+  await expect(app.page.locator("hotpaint-overlay")).toHaveCount(0)
+})
+
+test("E71 an edit of a translation file is shown like any other", async ({ app }) => {
+  await app.open("/words")
+  await app.edit("messages/en.json", "Words from a file", "New words in a file")
+  const samples = await app.playback()
+  expect(samples.some((s) => s.marked === "Words from a file")).toBe(true)
+  expect(samples.some((s) => s.tag?.startsWith("Claude"))).toBe(true)
+})

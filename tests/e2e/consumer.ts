@@ -2,6 +2,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { stripVTControlCharacters } from "node:util"
 
 export const REPO = resolve(import.meta.dirname, "../..")
 /** The space is deliberate: every run also covers quoting. */
@@ -41,16 +42,16 @@ export type Server = {
   stop: (signal?: NodeJS.Signals) => Promise<number | null>
 }
 
-/** Start a command that prints the Next.js banner and wait until it serves requests. */
+/** Start a command that prints the banner of Next.js or Vite and wait until it serves requests. */
 export async function serve(cwd: string, command: string, args: string[]): Promise<Server> {
   const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"] })
   let output = ""
   const exited = new Promise<number | null>((done) => child.once("close", (code) => done(code)))
   const url = await new Promise<string>((found, failed) => {
     const read = (chunk: Buffer) => {
-      output += chunk
+      output = stripVTControlCharacters(output + chunk)
       const match = /Local:\s+(http:\/\/\S+)/.exec(output)
-      if (match && output.includes("Ready")) found(match[1]!)
+      if (match && /ready/i.test(output)) found(match[1]!)
     }
     child.stdout.on("data", read)
     child.stderr.on("data", read)

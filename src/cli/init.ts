@@ -2,33 +2,12 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import { CLAUDE, pickAgents, TARGETS, titleOf, usedAgents, type Target } from "./agents"
 import { askAgents, askToApply, canAsk } from "./ask"
-import {
-  addClientBlock,
-  addHooks,
-  CLIENT_BLOCK,
-  hasClientBlock,
-  hookFile,
-  hookState,
-  missingHookKeys,
-  parseSettings,
-  removeClientBlock,
-  setDevScript,
-} from "./managed"
+import { appOf, stepsOf, type Edit, type Framework } from "./frameworks"
+import { hookFile, hookState, missingHookKeys, parseSettings, setDevScript } from "./managed"
 import { deleteManifest, readManifest, writeManifest, type Manifest } from "./manifest"
 import { commandsOf, findManager, install, uninstall, type Manager } from "./packages"
-import {
-  findNext,
-  parseNextDev,
-  readPackage,
-  readText,
-  UserError,
-  writeText,
-  type PackageJson,
-} from "./project"
+import { readPackage, readText, UserError, writeText, type PackageJson } from "./project"
 
-const WRAPPER = "hotpaint dev -- "
-
-type Edit = { file: string; before: string | null; after: string }
 export type InitOptions = {
   dryRun: boolean
   from: string
@@ -41,55 +20,16 @@ export type InitOptions = {
 const dependencyOf = (pkg: PackageJson) =>
   pkg.devDependencies?.hotpaint ?? pkg.dependencies?.hotpaint
 
-function manual(reason: string, say = commandsOf("npm")): UserError {
+function manual(reason: string, framework: Framework, say = commandsOf("npm")): UserError {
   return new UserError(
-    [
-      `${reason} Nothing was changed. To set up by hand:`,
-      "",
-      `1. ${say.add} hotpaint`,
-      "2. In the script that starts Next.js, put `hotpaint dev --` before `next dev`.",
-      "3. Add this to instrumentation-client.ts next to your app folder:",
-      "",
-      CLIENT_BLOCK.replace(/^/gm, "   "),
-      "",
-      `4. For Claude Code, merge this into ${CLAUDE.file}:`,
-      "",
-      addHooks("").text.trimEnd().replace(/^/gm, "   "),
-      "",
-      "5. For other agents, start them with `hotpaint run --`, as in `hotpaint run -- codex`.",
-    ].join("\n"),
+    `${reason} Nothing was changed. To set up by hand:\n\n${stepsOf(framework, say.add)}`,
   )
 }
-
-/** The app as far as it matters here, or why it is not supported. */
-export function supportOf(
-  root: string,
-  installCommand: string,
-): { version: string; base: "" | "src/" } | { problem: string; absent?: true } {
-  const next = findNext(root)
-  if (!next)
-    return {
-      problem: `Next.js is not installed here. Run \`${installCommand}\` first.`,
-      absent: true,
-    }
-  const { version } = next
-  if (Number.parseInt(version, 10) !== 16)
-    return { problem: `Found Next.js ${version}; only version 16 is supported.` }
-  if (existsSync(join(root, "app"))) return { version, base: "" }
-  if (existsSync(join(root, "src/app"))) return { version, base: "src/" }
-  return { problem: "No app or src/app folder found; only the App Router is supported." }
-}
-
-export const clientFiles = (root: string) =>
-  ["", "src/"].flatMap((folder) =>
-    ["ts", "tsx", "js", "jsx"]
-      .map((extension) => `${folder}instrumentation-client.${extension}`)
-      .filter((file) => existsSync(join(root, file))),
-  )
 
 function managerOf(root: string): Manager {
   const manager = findManager(root)
-  if ("problem" in manager) throw manual(manager.problem)
+  if ("problem" in manager)
+    throw manual(manager.problem, appOf(root, readPackage(root), "npm install").framework)
   return manager
 }
 
@@ -97,35 +37,18 @@ function managerOf(root: string): Manager {
 function plan(root: string, targets: Target[], manager: Manager) {
   const pkg = readPackage(root)
   const say = commandsOf(manager.name)
-  const support = supportOf(root, say.install)
-  if ("problem" in support)
-    throw support.absent ? new UserError(support.problem) : manual(support.problem, say)
-  const { base } = support
+  const app = appOf(root, pkg, say.install)
+  const { framework } = app
+  if ("problem" in app)
+    throw app.absent ? new UserError(app.problem) : manual(app.problem, framework, say)
+  const wiring = framework.wire(root, pkg)
+  if ("problem" in wiring) throw manual(wiring.problem, framework, say)
 
-  const edits: Edit[] = []
+  const { script } = wiring
+  const edits = [...wiring.edits]
   const manifest: Manifest = { ...readManifest(root), v: 1 }
-
-  const dev = pkg.scripts?.dev
-  if (dev === undefined) throw manual("There is no dev script in package.json.", say)
-  if (dev.startsWith(WRAPPER)) {
-    if (!parseNextDev(dev.slice(WRAPPER.length)))
-      throw manual(`Cannot read the dev script: ${dev}`, say)
-  } else {
-    if (!parseNextDev(dev)) throw manual(`The dev script is not a plain \`next dev\`: ${dev}`, say)
-    manifest.script = { previous: dev, managed: WRAPPER + dev }
-  }
-
-  const clients = clientFiles(root)
-  if (clients.length > 1)
-    throw manual(`Found more than one client file: ${clients.join(", ")}.`, say)
-  const extension = existsSync(join(root, "tsconfig.json")) ? "ts" : "js"
-  const client = clients[0] ?? `${base}instrumentation-client.${extension}`
-  const clientText = readText(join(root, client))
-  if (clientText === null || !hasClientBlock(clientText)) {
-    edits.push({ file: client, before: clientText, after: addClientBlock(clientText ?? "") })
-    manifest.client = { file: client, created: clientText === null }
-  } else if (removeClientBlock(clientText).state === "conflict")
-    throw manual(`${client} already has an edited Hotpaint block.`, say)
+  if (script) manifest.script = script
+  if (wiring.client) manifest.client = wiring.client
 
   const ready: Target[] = []
   const skipped: string[] = []
@@ -135,7 +58,7 @@ function plan(root: string, targets: Target[], manager: Manager) {
     const after = hookFile(target, text)
     if (after === null) {
       const reason = `${file} has contents that Hotpaint cannot merge with safely.`
-      if (id === "claude") throw manual(reason, say)
+      if (id === "claude") throw manual(reason, framework, say)
       skipped.push(`${reason} ${titleOf(target)} edits stay unnamed.`)
       continue
     }
@@ -152,7 +75,6 @@ function plan(root: string, targets: Target[], manager: Manager) {
       ...manifest.agents,
     }
   }
-  const script = dev.startsWith(WRAPPER) ? null : manifest.script!
   return { pkg, edits, manifest, script, ready, skipped, disabled: hooksDisabled(root) }
 }
 
@@ -170,17 +92,21 @@ export function hooksDisabled(root: string): boolean {
   )
 }
 
-/** Every inserted line is new, so a plain listing is an exact diff. */
+/** Lines that go and lines that come. An edit adds a few and never moves one. */
 function printDiff({ file, before, after }: Edit) {
   console.log(`\n${before === null ? "create" : "update"} ${file}`)
   const old = (before ?? "").split(/\r?\n/)
-  const lines = after.split(/\r?\n/)
-  let start = 0
-  while (start < old.length && old[start] === lines[start]) start++
-  let end = 0
-  while (end < old.length - start && old.at(-1 - end) === lines.at(-1 - end)) end++
-  for (const line of old.slice(start, old.length - end)) if (line) console.log(`  - ${line}`)
-  for (const line of lines.slice(start, lines.length - end)) if (line) console.log(`  + ${line}`)
+  let at = 0
+  for (const line of after.split(/\r?\n/)) {
+    const same = old.indexOf(line, at)
+    if (same < 0 || line === "") {
+      if (line) console.log(`  + ${line}`)
+      continue
+    }
+    for (const gone of old.slice(at, same)) if (gone) console.log(`  - ${gone}`)
+    at = same + 1
+  }
+  for (const gone of old.slice(at)) if (gone) console.log(`  - ${gone}`)
 }
 
 /** Returns false when the user decided against it. */

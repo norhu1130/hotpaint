@@ -90,8 +90,16 @@ export function authorOf(
   return (named ?? theirs[0])?.owner ?? null
 }
 
-/** `changes` are the ones to show at once, `all` includes those beyond the limit. */
-export type Choice = { changes: TargetChange[]; all: TargetChange[]; level: Level; total: number }
+export type Choice = {
+  /** The ones to show at once. */
+  changes: TargetChange[]
+  /** Also those beyond the limit. */
+  all: TargetChange[]
+  /** Those that say the same as the source, so that nobody but the edit can have made them. */
+  explained: TargetChange[]
+  level: Level
+  total: number
+}
 
 /**
  * Pick the changes that show what an edit did. The cause is shown and its consequences are
@@ -138,5 +146,11 @@ export function choose(
   const picked = usable
     .filter((change) => (best === "visual" ? true : levels.get(change) !== "visual"))
     .sort((a, b) => RANK[levels.get(b)!] - RANK[levels.get(a)!])
-  return { changes: picked.slice(0, MAX_FOCAL), all: picked, level: best, total: picked.length }
+  return {
+    changes: picked.slice(0, MAX_FOCAL),
+    all: picked,
+    explained: picked.filter((change) => levels.get(change) === "explained"),
+    level: best,
+    total: picked.length,
+  }
 }

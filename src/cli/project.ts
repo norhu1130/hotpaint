@@ -38,7 +38,8 @@ export function writeText(path: string, text: string | Buffer) {
 
 export function readPackage(root: string): PackageJson {
   const text = readText(join(root, "package.json"))
-  if (text === null) throw new UserError("No package.json here. Run this in your Next.js app root.")
+  if (text === null)
+    throw new UserError("No package.json here. Run this in the folder of your app.")
   try {
     return JSON.parse(text) as PackageJson
   } catch {
@@ -46,16 +47,16 @@ export function readPackage(root: string): PackageJson {
   }
 }
 
-/** The app's own Next.js, never a global or downloaded one. */
-export function findNext(root: string): { version: string; bin: string } | null {
+/** A package as the app itself finds it, never a global or downloaded one. */
+export function findPackage(root: string, name: string): { version: string; bin: string } | null {
   try {
     const require = createRequire(join(root, "package.json"))
-    const manifest = require.resolve("next/package.json")
+    const manifest = require.resolve(`${name}/package.json`)
     const { version, bin } = JSON.parse(readFileSync(manifest, "utf8")) as {
       version: string
-      bin: { next: string }
+      bin: Record<string, string>
     }
-    return { version, bin: join(dirname(manifest), bin.next) }
+    return { version, bin: join(dirname(manifest), bin[name]!) }
   } catch {
     return null
   }
