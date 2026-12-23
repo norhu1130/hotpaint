@@ -1,14 +1,14 @@
 import { describe, expect, test } from "vitest"
 import {
-  HOOK_EVENTS,
   addClientBlock,
   addHooks,
-  hookEntry,
+  hookState,
   missingHookKeys,
   removeClientBlock,
   removeHooks,
   setDevScript,
 } from "../../src/cli/managed"
+import { CLAUDE, HOOK_EVENTS, hookEntry, TARGETS } from "../../src/cli/agents"
 import { lstatSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -67,28 +67,55 @@ describe("hooks", () => {
     expect(addHooks(text).conflict).toBe(true)
   })
   test("an entry of an earlier version is replaced, and removed like the current one", () => {
-    const former = addHooks("").text.replace(
-      /("command": "[^\n]+")(\s+\}\s+\]\s+\}\s+\],\s+"PostToolUse")/,
-      '$1,\n          "async": true$2',
-    )
-    expect(JSON.parse(former).hooks.PreToolUse[0].hooks[0].async).toBe(true)
-    const upgraded = addHooks(former)
-    expect(upgraded.conflict).toBe(false)
-    expect(JSON.parse(upgraded.text)).toEqual(JSON.parse(addHooks("").text))
-    expect(removeHooks(former, ["hooks", ...HOOK_EVENTS]).state).toBe("removed")
+    // Written out, because these are in the settings of people and must not follow the code.
+    const command = 'node "$CLAUDE_PROJECT_DIR/node_modules/hotpaint/dist/hook.cjs"'
+    const matcher = "^(?!(Read|Glob|Grep|WebFetch|WebSearch|TodoWrite|ToolSearch)$)"
+    for (const waits of [{}, { async: true }]) {
+      const entry = (extra: object) => ({ hooks: [{ type: "command", command, ...extra }] })
+      const former = JSON.stringify({
+        hooks: {
+          PreToolUse: [{ matcher, ...entry(waits) }],
+          PostToolUse: [{ matcher, ...entry({ async: true }) }],
+          PostToolUseFailure: [{ matcher, ...entry({ async: true }) }],
+          Stop: [entry({ async: true })],
+        },
+      })
+      expect(hookState(CLAUDE, former)).toBe("outdated")
+      const upgraded = addHooks(former)
+      expect(upgraded.conflict).toBe(false)
+      expect(JSON.parse(upgraded.text)).toEqual(JSON.parse(addHooks("").text))
+      const removed = removeHooks(former, ["hooks", ...HOOK_EVENTS])
+      expect(removed.state).toBe("removed")
+      expect(JSON.parse(removed.text)).toEqual({})
+    }
     const first = JSON.stringify({
       hooks: {
-        PreToolUse: [{ matcher: "^(Edit|Write)$", hooks: [{ ...hookEntry("Stop").hooks[0] }] }],
+        PreToolUse: [
+          { matcher: "^(Edit|Write)$", hooks: [{ type: "command", command, async: true }] },
+        ],
       },
     })
     expect(JSON.parse(addHooks(first).text).hooks.PreToolUse).toEqual([hookEntry("PreToolUse")])
+  })
+  test("the state of a hook file is told apart", () => {
+    for (const target of TARGETS) {
+      expect(hookState(target, null)).toBe("missing")
+      const text = target.kind === "file" ? target.text : addHooks("", target).text
+      expect(hookState(target, text), target.id).toBe("ready")
+      if (target.kind === "file") expect(hookState(target, `${text} `)).toBe("conflict")
+      else expect(hookState(target, "{ // mine\n}")).toBe("conflict")
+    }
+    expect(hookState(CLAUDE, '{ "model": "x" }')).toBe("missing")
+    const { Stop, ...rest } = JSON.parse(addHooks("").text).hooks
+    expect(Stop).toBeTruthy()
+    expect(hookState(CLAUDE, JSON.stringify({ hooks: rest }))).toBe("outdated")
   })
   test("unexpected shapes are refused", () => {
     expect(addHooks('{"hooks": []}').conflict).toBe(true)
     expect(addHooks('{"hooks": {"PreToolUse": {}}}').conflict).toBe(true)
   })
   test("the command quotes a path with spaces", () => {
-    expect(hookEntry("PreToolUse").hooks[0]!.command).toMatch(/^node "\$CLAUDE_PROJECT_DIR\//)
+    expect(hookEntry("PreToolUse").hooks[0]!.command).toContain("CLAUDE_PROJECT_DIR")
   })
 })
 

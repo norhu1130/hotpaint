@@ -1,19 +1,31 @@
 import { realpathSync } from "node:fs"
 import { parseArgs } from "node:util"
+import { TARGETS } from "./agents"
 import { dev } from "./dev"
+import { doctor } from "./doctor"
 import { init } from "./init"
 import { UserError } from "./project"
 import { remove } from "./remove"
+import { runAgent } from "./run"
 
 declare const __HOTPAINT_VERSION__: string
 
 const HELP = `Hotpaint ${__HOTPAINT_VERSION__}
 
-  hotpaint init [--dry-run] [--from <package>]   Set up the Next.js app in this folder
-  hotpaint dev -- next dev [options]             Start Next.js with Claude events
-  hotpaint remove                                Undo the setup
+  hotpaint init [--yes] [--dry-run] [--agents <list>] [--from <package>]
+                                        Set up the Next.js app in this folder. Asks which
+                                        agents you use and shows every change first
+  hotpaint dev -- next dev [options]    Start Next.js with the events of your agents
+  hotpaint run [--as <name>] -- <agent> [options]
+                                        Start an agent that has no hooks. Every edit made
+                                        while it runs carries its name
+  hotpaint doctor                       Check the setup and the connection
+  hotpaint remove                       Undo the setup
 
-  --from   Package or tarball to install. Defaults to hotpaint@${__HOTPAINT_VERSION__}.`
+  --yes, -y  Do not ask. Also the case in CI and without a terminal.
+  --agents   ${TARGETS.map(({ id }) => id).join(", ")}
+             or all. Defaults to Claude Code and the agents found on this computer.
+  --from     Package or tarball to install. Defaults to hotpaint@${__HOTPAINT_VERSION__}.`
 
 async function main(argv: string[]): Promise<number> {
   const root = realpathSync(process.cwd())
@@ -22,16 +34,34 @@ async function main(argv: string[]): Promise<number> {
     case "init": {
       const { values } = parseArgs({
         args: rest,
-        options: { "dry-run": { type: "boolean" }, from: { type: "string" } },
+        options: {
+          "dry-run": { type: "boolean" },
+          yes: { type: "boolean", short: "y" },
+          from: { type: "string" },
+          agents: { type: "string" },
+        },
       })
-      init(root, {
+      const done = await init(root, {
         dryRun: values["dry-run"] ?? false,
         from: values.from ?? `hotpaint@${__HOTPAINT_VERSION__}`,
+        agents: values.agents,
+        yes: values.yes ?? false,
       })
-      return 0
+      return done ? 0 : 1
     }
     case "dev":
       return dev(root, rest[0] === "--" ? rest.slice(1) : rest)
+    case "run": {
+      const split = rest.indexOf("--")
+      const { values } = parseArgs({
+        args: split < 0 ? [] : rest.slice(0, split),
+        options: { as: { type: "string" } },
+      })
+      return runAgent(root, split < 0 ? rest : rest.slice(split + 1), values.as)
+    }
+    case "doctor":
+      parseArgs({ args: rest, options: {} })
+      return (await doctor(root)) ? 0 : 1
     case "remove":
       parseArgs({ args: rest, options: {} })
       return (await remove(root)) ? 0 : 1

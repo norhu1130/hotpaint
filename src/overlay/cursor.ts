@@ -1,3 +1,4 @@
+import { nameOf } from "../shared/agents"
 import { EASE, type Clock } from "./timing"
 
 const WIDTH = 22
@@ -17,7 +18,8 @@ export class Cursor {
 
   constructor(
     layer: HTMLElement,
-    private named: boolean,
+    /** The agent to name on the tag, or null for no tag. */
+    private agent: string | null,
   ) {
     this.pointer.className = "pointer"
     const svg = document.createElementNS(SVG_NS, "svg")
@@ -33,7 +35,7 @@ export class Cursor {
     svg.append(path)
     this.pointer.append(svg)
     this.tag.className = "tag"
-    this.tag.textContent = "Claude"
+    this.tag.textContent = agent === null ? "" : nameOf(agent)
     this.remark.className = "note"
     this.tag.append(this.remark)
     layer.append(this.pointer, this.tag)
@@ -48,7 +50,7 @@ export class Cursor {
     const entering = this.at === null
     this.at = { x, y }
     this.pointer.style.display = "block"
-    if (this.named) this.tag.style.display = "block"
+    if (this.agent !== null) this.tag.style.display = "block"
     const opacity = entering ? [0, 1] : [1, 1]
     await Promise.all(
       (
@@ -95,7 +97,7 @@ export class Cursor {
 
   /** Name tag without a pointer, for stationary cues. */
   label(x: number, y: number) {
-    if (!this.named) return
+    if (this.agent === null) return
     this.tag.style.display = "block"
     const box = this.tag.getBoundingClientRect()
     const top = y - box.height - 5

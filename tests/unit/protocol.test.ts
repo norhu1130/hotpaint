@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, test } from "vitest"
-import { HOOK_MATCHER } from "../../src/cli/managed"
+import { HOOK_MATCHER } from "../../src/cli/agents"
 import { fileAlias, READ_ONLY, reduceHook } from "../../src/hooks/reduce"
 import { Owners } from "../../src/server/owners"
 import { tokenDelta } from "../../src/server/tokens"
@@ -61,21 +61,30 @@ test("reduced events carry no source, paths, commands or raw identifiers", () =>
   }
 })
 
-test("a tool that names a file counts only for a UI file inside the project", () => {
+test("a tool that names a file counts only for a UI file that is not a dependency", () => {
   const path = (file_path: string) =>
     reduceHook({ ...fixtures[0]!, tool_input: { file_path, old_string: "x" } }, context)
-  for (const file of ["app/Hero.tsx", "app/new/Page.jsx", "app/site.css", "lib/data.ts"])
+  for (const file of [
+    "app/Hero.tsx",
+    "app/new/Page.jsx",
+    "app/site.css",
+    "lib/data.ts",
+    "app/build/page.tsx",
+    // Shared packages of a workspace. The bridge knows whether it watches this one.
+    "../ui/Button.tsx",
+  ])
     expect(path(file)?.file, file).toBe(fileAlias("token", file))
   for (const file of [
     "README.md",
-    "../other/Hero.tsx",
-    "/etc/x.tsx",
+    "../ui/README.md",
+    "../ui/node_modules/a/b.css",
     "node_modules/a/b.css",
     ".next/a.css",
   ])
     expect(path(file), file).toBeNull()
-  symlinkSync(tmpdir(), join(root, "link"))
-  expect(path("link/outside.tsx")).toBeNull()
+  // A link stands for the file it leads to.
+  symlinkSync(join(root, "app"), join(root, "link"))
+  expect(path("link/Hero.tsx")?.file).toBe(fileAlias("token", "app/Hero.tsx"))
 })
 
 test("any tool that can write is reported, with its time and without a file", () => {
@@ -136,7 +145,12 @@ test("wire validation is strict", () => {
   expect(
     parseServerMessage(JSON.stringify({ type: "owner", seq: 3, owner: "claude" })),
   ).not.toBeNull()
-  expect(parseServerMessage(JSON.stringify({ type: "owner", seq: 3, owner: "codex" }))).toBeNull()
+  expect(parseServerMessage(JSON.stringify({ type: "owner", seq: 3, owner: "codex" }))).toEqual({
+    type: "owner",
+    seq: 3,
+    owner: "codex",
+  })
+  expect(parseServerMessage(JSON.stringify({ type: "owner", seq: 3, owner: "<b>" }))).toBeNull()
   expect(parseClientMessage('{"type":"since"}')).toBeNull()
   expect(parseClientMessage('{"type":"since","seq":4}')).toEqual({ type: "since", seq: 4 })
 })

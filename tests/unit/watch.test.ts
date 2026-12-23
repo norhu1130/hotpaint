@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { afterEach, expect, test } from "vitest"
 import { watchProject, type FileChange } from "../../src/server/watch"
 
@@ -62,4 +62,73 @@ test("dependencies, build output, hidden files and other file types are ignored"
   writeFileSync(join(root, ".next/a.css"), "x")
   await new Promise((resolve) => setTimeout(resolve, 400))
   expect(seen).toEqual([])
+})
+
+test("only the top of a package has build output, further down it is a route", async () => {
+  const { root, seen, until } = await project()
+  for (const file of ["build/a.js", "out/b.css", "coverage/c.js", "dist/d.js"]) {
+    mkdirSync(dirname(join(root, file)), { recursive: true })
+    writeFileSync(join(root, file), "x")
+  }
+  for (const [index, name] of ["build", "out", "coverage", "dist"].entries()) {
+    mkdirSync(join(root, "app", name))
+    writeFileSync(join(root, "app", name, "page.tsx"), "<p>Route</p>")
+    await until(index + 1)
+  }
+  expect(seen.map(({ file }) => file)).toEqual([
+    "app/build/page.tsx",
+    "app/out/page.tsx",
+    "app/coverage/page.tsx",
+    "app/dist/page.tsx",
+  ])
+})
+
+test("packages of the same workspace are watched, others next to them are not", async () => {
+  const top = realpathSync(mkdtempSync(join(tmpdir(), "hotpaint workspace ")))
+  const write = (file: string, text: string) => {
+    mkdirSync(dirname(join(top, file)), { recursive: true })
+    writeFileSync(join(top, file), text)
+  }
+  const manifest = (...names: string[]) =>
+    JSON.stringify({ dependencies: Object.fromEntries(names.map((name) => [name, "*"])) })
+  write("apps/web/package.json", manifest("@shop/ui", "react"))
+  write("packages/ui/package.json", manifest("@shop/theme"))
+  write("packages/ui/src/Button.tsx", "<b>Old label</b>")
+  // Both packages need each other.
+  write("packages/theme/package.json", manifest("@shop/ui"))
+  write("packages/theme/site.css", ".a { color: red }")
+  write("packages/unused/Card.tsx", "<b>Old</b>")
+  write("node_modules/react/index.js", "x")
+  // npm links at the top of the workspace, pnpm inside of each package.
+  mkdirSync(join(top, "node_modules/@shop"))
+  symlinkSync(join(top, "packages/ui"), join(top, "node_modules/@shop/ui"))
+  mkdirSync(join(top, "packages/ui/node_modules/@shop"), { recursive: true })
+  symlinkSync(join(top, "packages/theme"), join(top, "packages/ui/node_modules/@shop/theme"))
+
+  const seen: FileChange[] = []
+  stop = watchProject(join(top, "apps/web"), (change) => seen.push(change))
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  write("packages/unused/Card.tsx", "<b>New</b>")
+  write("node_modules/react/index.js", "y")
+  write("packages/ui/dist/Button.js", "x")
+  write("packages/ui/src/Button.tsx", "<b>New label</b>")
+  write("packages/theme/site.css", ".a { color: blue }")
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  expect(seen.map(({ file }) => file).sort()).toEqual([
+    "../../packages/theme/site.css",
+    "../../packages/ui/src/Button.tsx",
+  ])
+  expect(seen.find(({ kind }) => kind === "markup")).toMatchObject({
+    removed: ["t:Old label"],
+    added: ["t:New label"],
+  })
+})
+
+test("a file that is too large to compare is still reported, every time", async () => {
+  const { root, until } = await project()
+  const large = "x".repeat(600 * 1024)
+  writeFileSync(join(root, "app/page.tsx"), large)
+  expect((await until(1))[0]).toMatchObject({ file: "app/page.tsx", removed: [], added: [] })
+  writeFileSync(join(root, "app/page.tsx"), `${large}y`)
+  expect((await until(2))[1]).toMatchObject({ file: "app/page.tsx", removed: [], added: [] })
 })

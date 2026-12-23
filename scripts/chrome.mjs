@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process"
 
 // Headless Chrome 159 quits by itself after about 31 seconds, even on an empty page.
 // Small shards keep every browser below that. They share one work folder, so not in parallel.
-const SHARDS = 15
+const SHARDS = 24
 const env = { ...process.env, HOTPAINT_BROWSER: "chrome" }
 let failed = false
 for (let shard = 1; shard <= SHARDS; shard++) {
@@ -13,6 +13,8 @@ for (let shard = 1; shard <= SHARDS; shard++) {
     "recipes",
     "traces",
     "live",
+    "missed",
+    "agents",
     "--project=chromium",
     `--shard=${shard}/${SHARDS}`,
   ]

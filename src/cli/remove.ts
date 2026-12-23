@@ -1,11 +1,11 @@
 import { existsSync, rmdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { isLive, readDiscovery } from "../server/discovery"
+import { TARGETS } from "./agents"
 import { isEmptyObject, removeClientBlock, removeHooks, setDevScript } from "./managed"
 import { deleteManifest, readManifest, writeManifest, type Manifest } from "./manifest"
-import { npm, readPackage, readText, UserError, writeText } from "./project"
-
-const SETTINGS = ".claude/settings.local.json"
+import { commandsOf, findManager, uninstall } from "./packages"
+import { readPackage, readText, UserError, writeText } from "./project"
 
 /** Undo only what `init` recorded. Returns false when something needs the user's attention. */
 export async function remove(root: string): Promise<boolean> {
@@ -49,21 +49,29 @@ export async function remove(root: string): Promise<boolean> {
     }
   }
 
-  if (manifest.hooks) {
-    const { created, createdFolder, createdKeys } = manifest.hooks
-    const path = join(root, SETTINGS)
+  for (const [id, record] of Object.entries(manifest.agents ?? {})) {
+    const target = TARGETS.find((candidate) => candidate.id === id)
+    if (!target) continue
+    const { file } = target
+    const path = join(root, file)
     const text = readText(path)
-    const result = text === null ? null : removeHooks(text, createdKeys)
-    if (result && result.text !== text) {
-      if (created && isEmptyObject(result.text)) {
+    if (text === null) continue
+    const result =
+      target.kind === "entries"
+        ? removeHooks(text, record.createdKeys, target)
+        : text === target.text
+          ? { text: "", state: "removed" as const }
+          : { text, state: "conflict" as const }
+    if (result.text !== text) {
+      if (record.created && isEmptyObject(result.text)) {
         rmSync(path)
-        if (createdFolder) removeIfEmpty(join(root, ".claude"))
+        for (const folder of record.folders) removeIfEmpty(join(root, folder))
       } else writeText(path, result.text)
-      console.log(`cleaned ${SETTINGS}`)
+      console.log(`cleaned ${file}`)
     }
-    if (result?.state === "conflict") {
-      left.hooks = manifest.hooks
-      conflicts.push(`${SETTINGS}: a Hotpaint hook was edited. Delete it by hand.`)
+    if (result.state === "conflict") {
+      left.agents = { ...left.agents, [id]: record }
+      conflicts.push(`${file}: a Hotpaint hook was edited. Delete it by hand.`)
     }
   }
 
@@ -74,11 +82,14 @@ export async function remove(root: string): Promise<boolean> {
       // Edited fragments may still import the package.
       left.dependency = manifest.dependency
     } else if (current === manifest.dependency.spec) {
-      const result = npm(root, ["uninstall", "hotpaint"])
+      const manager = findManager(root)
+      const result =
+        "problem" in manager ? { ok: false, output: manager.problem } : uninstall(root, manager)
       if (result.ok) console.log("uninstalled hotpaint")
       else {
         left.dependency = manifest.dependency
-        conflicts.push(`npm uninstall failed. Run \`npm uninstall hotpaint\`.\n${result.output}`)
+        const by = commandsOf("problem" in manager ? "npm" : manager.name).remove
+        conflicts.push(`The package could not be removed. Run \`${by}\`.\n${result.output}`)
       }
     } else if (current !== undefined)
       console.log("kept the hotpaint dependency because its version was changed after setup")
@@ -90,7 +101,7 @@ export async function remove(root: string): Promise<boolean> {
     return true
   }
   writeManifest(root, left)
-  console.error(`\nLeft in place because you changed it:\n- ${conflicts.join("\n- ")}`)
+  console.error(`\nLeft in place:\n- ${conflicts.join("\n- ")}`)
   console.error("Run `hotpaint remove` again afterwards to finish.")
   return false
 }

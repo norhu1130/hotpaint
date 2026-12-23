@@ -47,8 +47,10 @@ const EASE_BOTH = "ease-in-out"
 
 export type Group = {
   changes: TargetChange[]
-  /** Null shows an anonymous outline. */
-  label: "claude" | null
+  /** The agent to name. Null shows an anonymous outline. */
+  label: string | null
+  /** The agent of single changes by uid, when several worked at the same time. */
+  authors?: Map<string, string>
   /** Outline only. Used when a full replay would rewind the page. */
   brief: boolean
   op?: string
@@ -58,7 +60,7 @@ export type Group = {
 
 type Item = {
   change: TargetChange
-  label: "claude" | null
+  label: string | null
   brief: boolean
   op?: string
   /** Items of one edit share a batch and play together. */
@@ -89,6 +91,7 @@ export class Player {
   private pending: Item[] = []
   private running: Running[] = []
   private draining = false
+  private drained: Promise<void> = Promise.resolve()
   private batches = 0
   private speed = 1
   private suggestion: { op: string; stage: Stage } | null = null
@@ -119,13 +122,14 @@ export class Player {
     this.reduced.addEventListener("change", () => this.cancel())
   }
 
-  play({ changes, label, brief, op, shifts }: Group) {
+  play({ changes, label, authors, brief, op, shifts }: Group) {
     if (changes.length === 0) return
     this.clearSuggestion()
     const batch = ++this.batches
     const replaced = new Set<number>()
     for (const change of changes) {
-      const item: Item = { change, label, brief, op, batch }
+      const author = label && (authors?.get(change.uid) ?? label)
+      const item: Item = { change, label: author, brief, op, batch }
       const index = this.pending.findIndex((other) => other.change.uid === change.uid)
       if (index >= 0) {
         const folded = foldChange(this.pending[index]!.change, change)
@@ -148,7 +152,12 @@ export class Player {
     }
     this.budget()
     this.syncHolds()
-    if (!this.draining) void this.drain()
+    if (!this.draining) this.drained = this.drain()
+  }
+
+  /** Resolves when nothing plays or waits any more. */
+  async idle() {
+    while (this.draining) await this.drained
   }
 
   private budget() {
@@ -277,10 +286,14 @@ export class Player {
       this.pending = this.pending.filter((item) => item.batch !== batch)
       this.playing = batch
       // A removed element cannot be resolved, yet it may be the only thing to name.
-      const first = items.find((item) => this.resolve(item.change.uid)) ?? items[0]
+      const firsts = new Set<Item>()
+      for (const name of new Set(items.map((item) => item.label))) {
+        const own = items.filter((item) => item.label === name)
+        firsts.add(own.find((item) => this.resolve(item.change.uid)) ?? own[0]!)
+      }
       // Every cue measures where things really are, before any element goes back to its old look.
       const resume = this.suspend()
-      const cues = items.map((item) => this.perform(item, item === first))
+      const cues = items.map((item) => this.perform(item, firsts.has(item)))
       // Every cue has drawn its own cover by now, so the holds can go without a flash.
       this.syncHolds()
       resume()
@@ -293,7 +306,7 @@ export class Player {
   private async perform(item: Item, named: boolean) {
     const controller = new AbortController()
     const endsAt = performance.now() + durationOf(item) * this.speed
-    const stage = this.overlay.stage(named && item.label !== null)
+    const stage = this.overlay.stage(named ? item.label : null)
     const running: Running = { item, stage, controller, endsAt }
     this.running.push(running)
     stage.cursor.note(noteOf(item.change, recipeOf(item.change)))
@@ -370,7 +383,7 @@ export class Player {
     const target = this.resolve(uid)
     if (!target || this.draining) return
     this.clearSuggestion()
-    const stage = this.overlay.stage(false)
+    const stage = this.overlay.stage(null)
     this.suggestion = { op, stage }
     if (this.reduced.matches) stage.selection.show(target.getBoundingClientRect())
     else stage.selection.suggest(target.getBoundingClientRect())

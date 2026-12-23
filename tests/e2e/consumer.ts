@@ -1,12 +1,13 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
-import { cpSync, mkdirSync, rmSync } from "node:fs"
+import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
 export const REPO = resolve(import.meta.dirname, "../..")
 /** The space is deliberate: every run also covers quoting. */
 export const WORK = join(tmpdir(), "hotpaint e2e")
-export const TARBALL = join(WORK, "hotpaint-0.1.0.tgz")
+const { version } = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8"))
+export const TARBALL = join(WORK, `hotpaint-${version}.tgz`)
 export const PLAYGROUND = join(REPO, "playground/next-app")
 /** The playground with its lockfile normalized by the npm under test. */
 export const CLEAN = join(WORK, "clean")

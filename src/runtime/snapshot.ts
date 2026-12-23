@@ -174,6 +174,53 @@ export class Registry {
     return element?.isConnected ? element : undefined
   }
 
+  /**
+   * The element that was measured as `known`, wherever it is now. After a remount it is the
+   * one with the same words in the same parent.
+   */
+  locate(known: Snapshot): Element | undefined {
+    const node = this.node(known.uid)
+    if (node) return node
+    for (const element of this.candidates)
+      if (
+        element.isConnected &&
+        element.tagName.toLowerCase() === known.tag &&
+        ownText(element) === known.text &&
+        (known.text !== "" || slotOf(element) === known.slot) &&
+        pathOf(element.parentElement) === known.parentKey
+      )
+        return element
+    return undefined
+  }
+
+  all(): Element[] {
+    return [...this.candidates].filter((element) => element.isConnected)
+  }
+
+  /** Followed elements that are rendered outside of what can be seen now. */
+  outOfView(): Element[] {
+    return [...this.candidates].filter((element) => {
+      const box = element.getBoundingClientRect()
+      return (
+        element.isConnected &&
+        box.width > 0 &&
+        box.height > 0 &&
+        (box.bottom <= 0 ||
+          box.right <= 0 ||
+          box.top >= window.innerHeight ||
+          box.left >= window.innerWidth)
+      )
+    })
+  }
+
+  /** One element as it is now. */
+  measure(element: Element, revision: number): Snapshot {
+    const scroll = { x: window.scrollX, y: window.scrollY }
+    return element === document.body
+      ? this.readPage(revision, scroll)
+      : this.read(element, revision, scroll)
+  }
+
   /** Reads only. No writes happen while capturing. */
   capture(revision: number): Frame {
     const frame: Frame = new Map()

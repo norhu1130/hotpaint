@@ -21,6 +21,8 @@ export default function setup() {
     "init",
     "--from",
     TARBALL,
+    "--agents",
+    "all",
   ])
   console.log(`init in a clean consumer: ${Math.round(performance.now() - started)} ms`)
 }

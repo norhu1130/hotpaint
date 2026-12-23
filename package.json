@@ -1,9 +1,9 @@
 {
   "name": "hotpaint",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.0",
   "description": "Watch your AI design in real time. Shows where Claude Code edits a running Next.js app.",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": {
     "node": ">=20.9"
   },
@@ -15,6 +15,8 @@
       "types": "./dist/client.d.ts",
       "default": "./dist/client.js"
     },
+    "./hook": "./dist/hook.cjs",
+    "./opencode": "./dist/opencode.cjs",
     "./package.json": "./package.json"
   },
   "sideEffects": [
@@ -35,6 +37,7 @@
     "prepack": "npm run build"
   },
   "devDependencies": {
+    "@clack/prompts": "^1.9.0",
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/ws": "^8.18.2",

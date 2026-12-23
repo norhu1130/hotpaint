@@ -88,3 +88,23 @@ export async function isLive({ port, run }: Discovery): Promise<boolean> {
     return false
   }
 }
+
+export type Status = {
+  /** Pages that are connected. */
+  tabs: number
+  /** By agent: when one of its hooks last reported. */
+  agents: Record<string, number>
+}
+
+/** Null when the bridge is of a version that cannot tell. */
+export async function readStatus({ port, token }: Discovery): Promise<Status | null> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/v1/status`, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(1000),
+    })
+    return response.ok ? ((await response.json()) as Status) : null
+  } catch {
+    return null
+  }
+}

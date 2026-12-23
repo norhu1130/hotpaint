@@ -9,7 +9,6 @@ import {
 } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
-import { spawnSync } from "node:child_process"
 
 /** A condition the user can act on. Printed without a stack trace. */
 export class UserError extends Error {}
@@ -25,7 +24,7 @@ export function readText(path: string): string | null {
 }
 
 /** Replace a file in one step and keep its permissions. A link keeps pointing at its file. */
-export function writeText(path: string, text: string) {
+export function writeText(path: string, text: string | Buffer) {
   if (existsSync(path)) path = realpathSync(path)
   const mode = existsSync(path) ? statSync(path).mode & 0o777 : 0o644
   const draft = join(dirname(path), `.${process.pid}.hotpaint.tmp`)
@@ -70,13 +69,4 @@ export function parseNextDev(script: string): string[] | null {
   const tokens = script.trim().split(/\s+/)
   if (tokens[0] !== "next" || tokens[1] !== "dev") return null
   return tokens.every((token) => SAFE_TOKEN.test(token)) ? tokens.slice(2) : null
-}
-
-export function npm(root: string, args: string[]): { ok: boolean; output: string } {
-  const result = spawnSync("npm", args, {
-    cwd: root,
-    encoding: "utf8",
-    shell: process.platform === "win32",
-  })
-  return { ok: result.status === 0, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() }
 }

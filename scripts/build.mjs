@@ -1,5 +1,5 @@
 import { build } from "esbuild"
-import { chmod, readFile, rm, writeFile } from "node:fs/promises"
+import { chmod, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
@@ -7,10 +7,16 @@ const { version } = JSON.parse(await readFile(`${root}/package.json`, "utf8"))
 
 await rm(`${root}/dist`, { recursive: true, force: true })
 
-const shared = { absWorkingDir: root, bundle: true, logLevel: "warning", legalComments: "inline" }
+const shared = {
+  absWorkingDir: root,
+  bundle: true,
+  metafile: true,
+  logLevel: "warning",
+  legalComments: "inline",
+}
 const node = { ...shared, platform: "node", format: "cjs", target: "node20" }
 
-await Promise.all([
+const results = await Promise.all([
   // platform=browser makes any accidental Node built-in import a build error.
   build({
     ...shared,
@@ -31,8 +37,37 @@ await Promise.all([
     // Prefer jsonc-parser's ESM build: its UMD build hides requires from esbuild.
     mainFields: ["module", "main"],
   }),
-  build({ ...node, entryPoints: ["src/hooks/claude.ts"], outfile: "dist/hook.cjs" }),
+  build({ ...node, entryPoints: ["src/hooks/hook.ts"], outfile: "dist/hook.cjs" }),
+  build({
+    ...node,
+    entryPoints: ["src/hooks/opencode.ts"],
+    outfile: "dist/opencode.cjs",
+    // The plugin is the module itself.
+    footer: { js: "module.exports = module.exports.default" },
+  }),
 ])
+
+// The licenses of bundled packages ask for their notice in every copy.
+const bundled = new Set()
+for (const { metafile } of results)
+  for (const { inputs } of Object.values(metafile.outputs))
+    for (const [path, { bytesInOutput }] of Object.entries(inputs)) {
+      const name = /.*node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(path)
+      if (name && bytesInOutput > 0) bundled.add(name[0])
+    }
+const notices = []
+for (const path of [...bundled].sort()) {
+  const folder = `${root}/${path}`
+  const { name, version, license } = JSON.parse(await readFile(`${folder}package.json`, "utf8"))
+  const file = (await readdir(folder)).find((entry) => /^licen[cs]e/i.test(entry))
+  if (!file) throw new Error(`${name} is bundled but has no license file`)
+  const text = (await readFile(`${folder}${file}`, "utf8")).trim()
+  notices.push(`${name} ${version} (${license})\n\n${text}\n`)
+}
+await writeFile(
+  `${root}/dist/THIRD_PARTY_LICENSES.txt`,
+  `Hotpaint contains code of these packages.\n\n${notices.join(`\n${"-".repeat(72)}\n\n`)}`,
+)
 
 await writeFile(`${root}/dist/client.d.ts`, "export {}\n")
 await chmod(`${root}/dist/cli.cjs`, 0o755)

@@ -13,7 +13,10 @@ export async function dev(root: string, command: string[]): Promise<number> {
   if (command[0] !== "next" || command[1] !== "dev")
     throw new UserError("Usage: hotpaint dev -- next dev [options]")
   const next = findNext(root)
-  if (!next) throw new UserError("Next.js is not installed here. Run `npm install` first.")
+  if (!next)
+    throw new UserError(
+      "Next.js is not installed here. Install the packages of this project first.",
+    )
 
   const bridge = await openBridge(root)
   const env: NodeJS.ProcessEnv = { ...process.env }

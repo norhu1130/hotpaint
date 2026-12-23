@@ -12,7 +12,7 @@ import {
   type ServerMessage,
 } from "../shared/protocol"
 import { fileAlias } from "../hooks/reduce"
-import { Owners, type Written } from "./owners"
+import { Owners, RUN_TOOL, type Written } from "./owners"
 import { watchProject, type FileChange } from "./watch"
 
 export type Bridge = {
@@ -29,6 +29,7 @@ export type Bridge = {
 /** How long a change waits for the hook that started just before it. */
 const OWNER_GRACE = 600
 const JOURNAL = 64
+const HEARD = 32
 const JOURNAL_TTL = 10 * 60_000
 
 const same = (a: string, b: string) => {
@@ -47,6 +48,8 @@ export async function startBridge(root?: string): Promise<Bridge> {
   const owners = new Owners()
   /** Recent changes, for a tab that was hidden, reloading or not yet open. */
   const journal: Notice[] = []
+  /** When a hook of each agent last reported, for `hotpaint doctor`. */
+  const heard = new Map<string, number>()
   const undecided = new Map<number, { change: Written; timer: NodeJS.Timeout }>()
   let seq = 0
 
@@ -100,10 +103,13 @@ export async function startBridge(root?: string): Promise<Bridge> {
       const asked = new URL(request.url, "http://127.0.0.1").searchParams.get("run")
       return reply(asked !== null && same(asked, run) ? 204 : 404)
     }
-    if (request.url !== "/v1/events") return reply(404)
-    if (request.method !== "POST") return reply(405)
+    const method = { "/v1/events": "POST", "/v1/status": "GET" }[request.url ?? ""]
+    if (!method) return reply(404)
+    if (request.method !== method) return reply(405)
     const header = request.headers.authorization ?? ""
     if (!header.startsWith("Bearer ") || !same(header.slice(7), token)) return reply(401)
+    if (method === "GET")
+      return reply(200, JSON.stringify({ tabs: tabs.size, agents: Object.fromEntries(heard) }))
     const chunks: Buffer[] = []
     let size = 0
     try {
@@ -124,9 +130,14 @@ export async function startBridge(root?: string): Promise<Bridge> {
     if (!hook) return reply(400)
     if (hook.run !== run) return reply(409)
     owners.receive(hook)
+    // `hotpaint run` says nothing about the hooks of the agent it starts.
+    if (hook.tool !== RUN_TOOL && (heard.has(hook.agent) || heard.size < HEARD))
+      heard.set(hook.agent, Date.now())
     // The hook of a tool often arrives after the file it wrote.
-    for (const [number, { change }] of undecided)
-      if (owners.ownerOf(change)) decide(number, "claude")
+    for (const [number, { change }] of undecided) {
+      const found = owners.ownerOf(change)
+      if (found) decide(number, found.owner)
+    }
     reply(202)
   }
 

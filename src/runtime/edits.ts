@@ -1,4 +1,4 @@
-import { fingerprint, textToken, type Notice, type Owner } from "../shared/protocol"
+import { fingerprint, isAgentOwner, textToken, type Notice, type Owner } from "../shared/protocol"
 import type { TargetChange } from "./types"
 
 /** How long a file change waits for the page to follow. */
@@ -19,6 +19,9 @@ const RANK: Record<Level, number> = { visual: 0, direct: 1, explained: 2 }
 export type Edit = {
   seq: number
   owner: Owner | null
+  kind: Notice["kind"]
+  /** Path of the page that was open when it was made. */
+  page: string
   tokens: Set<string>
   added: Set<string>
   receivedAt: number
@@ -31,10 +34,12 @@ export type Edit = {
 export class Edits {
   private list: Edit[] = []
 
-  add(notice: Notice, now: number): Edit {
+  add(notice: Notice, now: number, page = ""): Edit {
     const edit: Edit = {
       seq: notice.seq,
       owner: notice.owner,
+      kind: notice.kind,
+      page,
       tokens: new Set([...notice.removed, ...notice.added]),
       added: new Set(notice.added),
       receivedAt: now,
@@ -67,7 +72,26 @@ export class Edits {
   }
 }
 
-export type Choice = { changes: TargetChange[]; level: Level; total: number }
+/**
+ * The agent behind a change. With several at work it is the one whose edit has the words of
+ * the change in it, and otherwise the one that edited last.
+ */
+export function authorOf(
+  change: TargetChange,
+  edits: Edit[],
+  salt: string,
+  evidence: Map<string, Set<string>>,
+): string | null {
+  const theirs = edits.filter((edit) => isAgentOwner(edit.owner)).reverse()
+  const marks = [...(evidence.get(change.uid) ?? [])]
+  for (const text of [change.before.text, change.after.text])
+    if (text !== "") marks.push(fingerprint(salt, textToken(text)))
+  const named = theirs.find((edit) => marks.some((mark) => edit.tokens.has(mark)))
+  return (named ?? theirs[0])?.owner ?? null
+}
+
+/** `changes` are the ones to show at once, `all` includes those beyond the limit. */
+export type Choice = { changes: TargetChange[]; all: TargetChange[]; level: Level; total: number }
 
 /**
  * Pick the changes that show what an edit did. The cause is shown and its consequences are
@@ -114,5 +138,5 @@ export function choose(
   const picked = usable
     .filter((change) => (best === "visual" ? true : levels.get(change) !== "visual"))
     .sort((a, b) => RANK[levels.get(b)!] - RANK[levels.get(a)!])
-  return { changes: picked.slice(0, MAX_FOCAL), level: best, total: picked.length }
+  return { changes: picked.slice(0, MAX_FOCAL), all: picked, level: best, total: picked.length }
 }

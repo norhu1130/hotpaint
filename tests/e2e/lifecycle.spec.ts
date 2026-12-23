@@ -39,6 +39,16 @@ const init = (...args: string[]) =>
     TARBALL,
     ...args,
   ])
+const HOOK_FILES = [
+  ".claude/settings.local.json",
+  ".codex/hooks.json",
+  ".cursor/hooks.json",
+  ".gemini/settings.json",
+  ".agents/hooks.json",
+  ".github/hooks/hotpaint.json",
+  ".devin/hooks.v1.json",
+  ".opencode/plugins/hotpaint.js",
+]
 const remove = () => run(dir, "npm", ["exec", "--", "hotpaint", "remove"])
 
 /** Hash of every project file except dependencies, build output and what `next dev` generates. */
@@ -68,17 +78,20 @@ test("G2 setup is repeatable and removal restores a clean project", () => {
   const before = state()
   expect(init("--dry-run").output).toContain("Nothing was changed")
   expect(state()).toEqual(before)
-  expect(init().status).toBe(0)
+  // Agents can be added later.
+  expect(init("--agents", "claude").status).toBe(0)
+  expect(existsSync(path(".codex"))).toBe(false)
+  expect(init("--agents", "all").status).toBe(0)
   const after = state()
-  expect(after).not.toEqual(before)
-  const again = init()
+  for (const file of HOOK_FILES) expect(after[file], file).toBeTruthy()
+  const again = init("--agents", "all")
   expect(again.output).toContain("already set up")
   expect(state()).toEqual(after)
   expect(remove()).toMatchObject({ status: 0 })
   expect(state()).toEqual(before)
   expect(existsSync(path("node_modules/hotpaint"))).toBe(false)
-  expect(existsSync(path(".claude"))).toBe(false)
-  expect(existsSync(path(".hotpaint"))).toBe(false)
+  for (const folder of [".hotpaint", ...HOOK_FILES.map((file) => file.split("/")[0]!)])
+    expect(existsSync(path(folder)), folder).toBe(false)
 })
 
 test("G2 existing hooks, instrumentation and later work survive", () => {
@@ -120,6 +133,23 @@ test("G2 fragments the user edited are kept and reported", () => {
   writeFileSync(path("package.json"), read("package.json").replace("hotpaint dev -- ", ""))
   expect(remove().status).toBe(0)
   expect(existsSync(path("node_modules/hotpaint"))).toBe(false)
+})
+
+test("G2 files of other agents that cannot be merged are left alone", () => {
+  mkdirSync(path(".codex"))
+  mkdirSync(path(".github/workflows"), { recursive: true })
+  writeFileSync(path(".github/workflows/ci.yml"), "on: push\n")
+  writeFileSync(path(".codex/hooks.json"), '{ // mine\n  "hooks": {} }\n')
+  const before = state()
+  const result = init("--agents", "codex,copilot,cursor")
+  expect(result.status).toBe(0)
+  expect(result.output).toContain("Codex edits stay unnamed")
+  expect(state()[".codex/hooks.json"]).toBe(before[".codex/hooks.json"])
+  expect(existsSync(path(".claude"))).toBe(false)
+  expect(remove().status).toBe(0)
+  expect(state()).toEqual(before)
+  expect(init("--agents", "emacs").output).toContain("Unknown agent: emacs")
+  expect(state()).toEqual(before)
 })
 
 test("G2 unsupported projects are refused before any write", () => {
@@ -285,4 +315,91 @@ test("G3 production contains no trace of Hotpaint, before and after removal", as
   await check()
   expect(remove().status).toBe(0)
   await check()
+})
+
+test("G2 init at a terminal asks which agents to connect and before any change", () => {
+  mustRun(dir, "npm", ["install", "-D", TARBALL])
+  const before = state()
+  // A home folder with traces of Codex only, so that the suggestion is known.
+  const home = path("node_modules/.home")
+  mkdirSync(join(home, ".codex"), { recursive: true })
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, TERM: "xterm-256color" }
+  delete env.CI
+  const type = (steps: [wait: string, keys: string][], size = [40, 100]) =>
+    run(
+      dir,
+      "/usr/bin/env",
+      [
+        "python3",
+        join(import.meta.dirname, "terminal.py"),
+        JSON.stringify({ size, steps }),
+        // Not `node`: a version manager finds its versions through the home folder.
+        process.execPath,
+        "node_modules/hotpaint/dist/cli.cjs",
+        "init",
+      ],
+      env,
+    )
+  const [ENTER, DOWN, CANCEL] = ["\r", "\x1b[B", "\x03"]
+  const agents = "Which agents do you use here?"
+  const apply = "Make these changes"
+
+  const cancelled = type([[agents, CANCEL]])
+  expect(cancelled.status, cancelled.output).toBe(1)
+  expect(cancelled.output).toContain("Nothing was changed")
+  const declined = type([
+    [agents, ENTER],
+    [apply, "n"],
+  ])
+  expect(declined.status, declined.output).toBe(1)
+  expect(state()).toEqual(before)
+
+  // Claude and Codex are ticked. One down from Claude is Codex: untick it.
+  const chosen = type([
+    [agents, DOWN],
+    ["Codex", " "],
+    ["Codex", ENTER],
+    [apply, ENTER],
+  ])
+  expect(chosen.status, chosen.output).toBe(0)
+  expect(chosen.output).toContain("+ .claude/settings.local.json")
+  expect(chosen.output).toMatch(/Connected agents: Claude\r?\n/)
+  expect(existsSync(path(".codex"))).toBe(false)
+
+  // The second time only the others are offered, and none is ticked.
+  const again = type([[agents, ENTER]])
+  expect(again.status, again.output).toBe(0)
+  expect(again.output).toContain("Already connected: Claude")
+  expect(again.output).toContain("already set up")
+  expect(remove().status).toBe(0)
+  expect(state()).toEqual(before)
+
+  // A terminal without a size cannot show a question. It is treated like none.
+  const unsized = type([], [0, 0])
+  expect(unsized.status, unsized.output).toBe(0)
+  expect(unsized.output).not.toContain(agents)
+  expect(unsized.output).toContain("Connected agents: Claude, Codex")
+})
+
+test("G2 doctor finds what is broken and changes nothing", () => {
+  const doctor = () => run(dir, "npm", ["exec", "--package", TARBALL, "--", "hotpaint", "doctor"])
+  const bare = doctor()
+  expect(bare.status).toBe(1)
+  expect(bare.output).toContain("hotpaint is not installed")
+  expect(init("--agents", "claude,codex").status).toBe(0)
+  expect(doctor()).toMatchObject({ status: 0 })
+  writeFileSync(path(".codex/hooks.json"), "{}\n")
+  writeFileSync(path("instrumentation-client.ts"), "")
+  writeFileSync(
+    path(".claude/settings.local.json"),
+    read(".claude/settings.local.json").replace("{", '{ "disableAllHooks": true,'),
+  )
+  const before = state()
+  const { status, output } = doctor()
+  expect(status).toBe(1)
+  expect(output).toContain("The page does not load Hotpaint")
+  expect(output).toContain("Codex: hooks are gone")
+  expect(output).toContain("disableAllHooks")
+  expect(output).toContain("3 things to fix")
+  expect(state()).toEqual(before)
 })

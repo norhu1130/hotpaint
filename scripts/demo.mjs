@@ -183,7 +183,8 @@ function sh(command, args, cwd) {
 console.log("Preparing the demo app. The first run installs packages and takes a minute.")
 mkdirSync(work, { recursive: true })
 sh("npm", ["pack", "--pack-destination", work], repo)
-const tarball = join(work, "hotpaint-0.1.0.tgz")
+const { version } = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))
+const tarball = join(work, `hotpaint-${version}.tgz`)
 if (!existsSync(join(app, "node_modules/next"))) {
   rmSync(app, { recursive: true, force: true })
   cpSync(join(repo, "playground/next-app"), app, {
@@ -213,13 +214,24 @@ const url = await new Promise((found, failed) => {
 // Compile both pages before anyone clicks.
 for (const route of ["/", "/recipes", "/live", "/list"]) await fetch(url + route)
 
-const hook = (phase, id, file) =>
+const AGENTS = {
+  claude: "Claude",
+  codex: "Codex",
+  cursor: "Cursor",
+  gemini: "Gemini",
+  opencode: "OpenCode",
+}
+const hook = (agent, phase, id, file) =>
   new Promise((done) => {
-    const child = spawn(process.execPath, [join(app, "node_modules/hotpaint/dist/hook.cjs")], {
-      cwd: app,
-      env: { ...process.env, CLAUDE_PROJECT_DIR: app },
-      stdio: ["pipe", "ignore", "ignore"],
-    })
+    const child = spawn(
+      process.execPath,
+      [join(app, "node_modules/hotpaint/dist/hook.cjs"), agent],
+      {
+        cwd: app,
+        env: { ...process.env, CLAUDE_PROJECT_DIR: app },
+        stdio: ["pipe", "ignore", "ignore"],
+      },
+    )
     child.stdin.end(
       JSON.stringify({
         session_id: "demo",
@@ -233,16 +245,16 @@ const hook = (phase, id, file) =>
     child.once("close", done)
   })
 
-async function run(step) {
+async function run(step, agent) {
   const path = join(app, step.file)
   const text = readFileSync(path, "utf8")
   // The second version may contain the first, so it is looked for first.
   const [from, to] = text.includes(step.b) ? [step.b, step.a] : [step.a, step.b]
   if (!text.includes(from)) return false
   const id = randomUUID()
-  await hook("PreToolUse", id, step.file)
+  await hook(agent, "PreToolUse", id, step.file)
   writeFileSync(path, text.replace(from, to))
-  await hook("PostToolUse", id, step.file)
+  await hook(agent, "PostToolUse", id, step.file)
   return true
 }
 
@@ -254,16 +266,21 @@ const page = `<!doctype html><meta charset="utf-8"><title>Hotpaint demo</title>
   header p { margin: 0 0 10px; color: #525252; }
   nav { display: flex; flex-wrap: wrap; gap: 8px; }
   button { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid #d4d4d4; background: #fff; cursor: pointer; }
+  select { font: inherit; padding: 7px 10px; border-radius: 8px; border: 1px solid #d4d4d4; background: #fff; }
   button:hover { border-color: #171717; }
   button.all { background: #171717; color: #fff; border-color: #171717; }
   button:disabled { opacity: 0.5; cursor: default; }
   iframe { width: 100%; height: 100%; border: 0; }
 </style>
 <header>
-  <p>버튼을 누르면 실제 소스 파일을 고치고, 아래 화면에 Hotpaint 표시가 재생됩니다. 다시 누르면 원래대로 돌아갑니다. Claude 없이 도는 시연용이며 편집과 훅 이벤트는 스크립트가 만듭니다.</p>
+  <p>버튼을 누르면 실제 소스 파일을 고치고, 아래 화면에 Hotpaint 표시가 재생됩니다. 다시 누르면 원래대로 돌아갑니다. 에이전트 없이 도는 시연용이며 편집과 훅 이벤트는 스크립트가 만듭니다.</p>
   <nav>
+    <select aria-label="에이전트">${Object.entries(AGENTS)
+      .map(([id, name]) => `<option value="${id}">${name}</option>`)
+      .join("")}</select>
     <button class="all" data-id="all">전부 차례로</button>
     <button data-id="reset">처음 상태로</button>
+    <button data-id="later" title="누른 뒤 5초 안에 다른 탭으로 갔다가 돌아오세요">자리 비우기 (5초 뒤 수정)</button>
     ${STEPS.map((step) => `<button data-id="${step.id}" data-route="${step.route}">${step.label}</button>`).join("")}
   </nav>
 </header>
@@ -273,7 +290,7 @@ const page = `<!doctype html><meta charset="utf-8"><title>Hotpaint demo</title>
   const buttons = [...document.querySelectorAll("button")]
   const wait = (ms) => new Promise((done) => setTimeout(done, ms))
   let route = "/"
-  async function play(button) {
+  async function open(button) {
     if (button.dataset.route !== route) {
       route = button.dataset.route
       frame.src = ${JSON.stringify(url)} + route
@@ -281,7 +298,10 @@ const page = `<!doctype html><meta charset="utf-8"><title>Hotpaint demo</title>
       // The page needs a still moment before it can tell a change from its own start.
       await wait(2500)
     }
-    await fetch("/run?id=" + button.dataset.id, { method: "POST" })
+  }
+  async function play(button) {
+    await open(button)
+    await fetch("/run?id=" + button.dataset.id + "&agent=" + document.querySelector("select").value, { method: "POST" })
     await wait(2600)
   }
   for (const button of buttons)
@@ -291,6 +311,16 @@ const page = `<!doctype html><meta charset="utf-8"><title>Hotpaint demo</title>
       if (button.dataset.id === "reset") {
         await fetch("/reset", { method: "POST" })
         await wait(1500)
+      } else if (button.dataset.id === "later") {
+        const missed = ["tint", "mixed"].map((id) => steps.find((other) => other.dataset.id === id))
+        const label = button.textContent
+        await open(missed[0])
+        for (let left = 5; left > 0; left--) {
+          button.textContent = "다른 탭으로 가세요: " + left
+          await wait(1000)
+        }
+        button.textContent = label
+        for (const item of missed) await play(item)
       } else for (const item of button.dataset.id === "all" ? steps : [button]) await play(item)
       for (const other of buttons) other.disabled = false
     })
@@ -307,7 +337,12 @@ const server = createServer(async (request, response) => {
     response.writeHead(204).end()
   } else if (request.method === "POST" && pathname === "/run") {
     const step = STEPS.find((candidate) => candidate.id === searchParams.get("id"))
-    const done = step ? await run(step) : false
+    const done = step
+      ? await run(
+          step,
+          Object.keys(AGENTS).find((id) => id === searchParams.get("agent")) ?? "claude",
+        )
+      : false
     response.writeHead(done ? 204 : 404).end()
   } else if (pathname === "/") {
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page)

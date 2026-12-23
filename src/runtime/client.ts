@@ -56,6 +56,13 @@ async function main() {
       (line) => overlay.note(line),
       (seq) => connection?.seen(seq),
       resumed,
+      (offer) =>
+        overlay.setMissed(offer, {
+          next: () => void watcher.showMissed(),
+          all: () => void watcher.tour.start(),
+          stop: () => watcher.stopTour(),
+          dismiss: () => watcher.dismissMissed(),
+        }),
     )
     observer = watcher
     void watcher.start()
@@ -67,7 +74,7 @@ async function main() {
         if (state === "connected") watcher.connected = true
         else watcher.disconnect()
       },
-      salt: (salt) => (watcher.salt = salt),
+      salt: (salt) => watcher.meet(salt),
       change: (notice, replayed) => watcher.notice(notice, replayed),
       owner: (seq, owner) => watcher.owner(seq, owner),
     })

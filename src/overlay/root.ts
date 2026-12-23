@@ -46,16 +46,32 @@ const CSS = `
   filter: drop-shadow(0 1px 2px rgba(23, 23, 23, .3)); }
 .tag { position: absolute; left: 0; top: 0; display: none; padding: 3px 7px; border-radius: 6px;
   background: #FFE3DA; color: #171717; font: 600 11px/14px system-ui, sans-serif; white-space: nowrap; }
-.chip { position: absolute; right: ${INSET}px; bottom: ${INSET}px; pointer-events: auto;
-  display: flex; align-items: center; gap: 7px; margin: 0; padding: 6px 10px; cursor: pointer;
+.dock { position: absolute; right: ${INSET}px; bottom: ${INSET}px; display: flex; gap: 8px; }
+.missed { display: flex; }
+.missed[hidden] { display: none; }
+.missed .offer { border-radius: 0; }
+.missed .offer[hidden] { display: none; }
+.missed .offer:first-child { border-radius: 8px 0 0 8px; }
+.missed .offer:not(:first-child) { border-left: 0; }
+.missed .offer:last-child { border-radius: 0 8px 8px 0; }
+.chip, .offer { pointer-events: auto; display: flex; align-items: center; gap: 7px; margin: 0; padding: 6px 10px; cursor: pointer;
   border: 1px solid #DEDDD8; border-radius: 8px; background: #FAFAF8; color: #171717;
   font: 500 12px/16px system-ui, sans-serif; }
-.chip:hover { background: #F1F0EC; }
-.chip:focus-visible { outline: 2px solid #2563EB; outline-offset: 2px; }
+.chip:hover, .offer:hover { background: #F1F0EC; }
+.chip:focus-visible, .offer:focus-visible { outline: 2px solid #2563EB; outline-offset: 2px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid #77756E; }
 .chip[data-status="Connected"] .dot { background: #FF5C35; border-color: #FF5C35; }
 .chip[data-status="DOM only"] .dot { background: #77756E; }
 `
+
+export type MissedOffer = {
+  count: number
+  /** Nobody can have seen them. Otherwise the offer is only to play them again. */
+  certain: boolean
+  /** They are being played one after another. */
+  touring: boolean
+}
+export type MissedActions = { next(): void; all(): void; stop(): void; dismiss(): void }
 
 /** Everything drawn for one target. Targets of the same edit each get their own. */
 export class Stage {
@@ -69,7 +85,7 @@ export class Stage {
 
   constructor(
     parents: { proxies: HTMLElement; selections: HTMLElement; pointers: HTMLElement },
-    named: boolean,
+    agent: string | null,
   ) {
     const outline = this.guides
     const pointer = document.createElement("div")
@@ -79,7 +95,7 @@ export class Stage {
     parents.selections.append(outline)
     parents.pointers.append(pointer)
     this.selection = new Selection(outline)
-    this.cursor = new Cursor(pointer, named)
+    this.cursor = new Cursor(pointer, agent)
   }
 
   remove() {
@@ -94,6 +110,11 @@ export class Overlay {
   private host = document.createElement("hotpaint-overlay")
   private chip = document.createElement("button")
   private status = document.createElement("span")
+  private dock = document.createElement("div")
+  private missed = document.createElement("div")
+  private showNext = document.createElement("button")
+  private showAll = document.createElement("button")
+  private dismiss = document.createElement("button")
   /** Old text of edits that are still waiting for their turn. */
   readonly holds = document.createElement("div")
   private layers = {
@@ -125,7 +146,18 @@ export class Overlay {
     this.chip.type = "button"
     this.chip.append(dot, this.status)
     this.chip.addEventListener("click", onToggle)
-    shadow.append(this.chip)
+    for (const button of [this.showNext, this.showAll, this.dismiss]) {
+      button.className = "offer"
+      button.type = "button"
+    }
+    this.dismiss.textContent = "×"
+    this.dismiss.setAttribute("aria-label", "Dismiss missed edits")
+    this.missed.className = "missed"
+    this.missed.hidden = true
+    this.missed.append(this.showNext, this.showAll, this.dismiss)
+    this.dock.className = "dock"
+    this.dock.append(this.missed, this.chip)
+    shadow.append(this.dock)
     this.ensureMounted()
     window.addEventListener("resize", () => this.placeChip(), { passive: true })
   }
@@ -156,11 +188,23 @@ export class Overlay {
     this.placeChip()
   }
 
+  /** Offers to go through the edits that were made while nobody was looking. */
+  setMissed({ count, certain, touring }: MissedOffer, actions: MissedActions) {
+    this.missed.hidden = count === 0
+    this.showNext.textContent = `${certain ? `Show ${count} missed` : `Replay ${count}`} ${count === 1 ? "edit" : "edits"}`
+    this.showNext.onclick = actions.next
+    this.showAll.hidden = count < 2 && !touring
+    this.showAll.textContent = touring ? "Stop" : "Play all"
+    this.showAll.onclick = touring ? actions.stop : actions.all
+    this.dismiss.onclick = actions.dismiss
+    this.placeChip()
+  }
+
   /** Stack above anything the app or Next.js already keeps in this corner. */
   private placeChip() {
-    this.chip.style.bottom = `${INSET}px`
+    this.dock.style.bottom = `${INSET}px`
     for (let attempt = 0; attempt < 4; attempt++) {
-      const box = this.chip.getBoundingClientRect()
+      const box = this.dock.getBoundingClientRect()
       const blocker = [
         [box.left + 2, box.top + 2],
         [box.right - 2, box.bottom - 2],
@@ -172,14 +216,14 @@ export class Overlay {
       const top = blocker.getBoundingClientRect().top
       const bottom = window.innerHeight - top + 8
       if (bottom > window.innerHeight / 2) break
-      this.chip.style.bottom = `${bottom}px`
+      this.dock.style.bottom = `${bottom}px`
     }
   }
 
-  /** `named` adds the name tag. One tag is enough for several pointers of one edit. */
-  stage(named: boolean): Stage {
+  /** `agent` is the name on the tag, if there is one. One tag is enough for several pointers of one edit. */
+  stage(agent: string | null): Stage {
     this.ensureMounted()
-    return new Stage(this.layers, named)
+    return new Stage(this.layers, agent)
   }
 
   clear() {

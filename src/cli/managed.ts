@@ -1,28 +1,7 @@
 import { applyEdits, modify, parse, parseTree, type ParseError } from "jsonc-parser"
+import { CLAUDE, type Target } from "./agents"
 
 /** Text fragments Hotpaint owns inside user files, plus the edits that add and remove them. */
-
-export const HOOK_EVENTS = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"] as const
-
-/**
- * Any tool can write a file: a shell command, a subagent, an MCP server. Only tools that are
- * known to read are left out, to save starting a process for each of them.
- */
-export const HOOK_MATCHER = "^(?!(Read|Glob|Grep|WebFetch|WebSearch|TodoWrite|ToolSearch)$)"
-export const hookEntry = (event: string) => ({
-  // The end of a turn is not about a tool and takes no matcher.
-  ...(event === "Stop" ? {} : { matcher: HOOK_MATCHER }),
-  hooks: [
-    {
-      type: "command",
-      command: 'node "$CLAUDE_PROJECT_DIR/node_modules/hotpaint/dist/hook.cjs"',
-      // The beginning of a tool is waited for, so that the bridge knows whose a file change
-      // is before the page shows it. That costs the tool a few hundredths of a second.
-      ...(event === "PreToolUse" ? {} : { async: true }),
-    },
-  ],
-})
-const HOOK_MARK = "hotpaint/dist/hook.cjs"
 
 const BLOCK_BEGIN = "// hotpaint:begin"
 const BLOCK_END = "// hotpaint:end"
@@ -63,7 +42,7 @@ export function removeClientBlock(text: string): Removal {
   return hasClientBlock(rest) ? { text, state: "conflict" } : { text: rest, state: "removed" }
 }
 
-/** Claude settings are strict JSON. Comments or syntax errors mean hands off. */
+/** Hook files are strict JSON. Comments or syntax errors mean hands off. */
 export function parseSettings(text: string): Record<string, unknown> | null {
   const errors: ParseError[] = []
   const value: unknown = parse(text, errors, { disallowComments: true })
@@ -83,96 +62,126 @@ function formatOf(text: string) {
   }
 }
 
-const isOwn = (entry: unknown, event: string) =>
-  JSON.stringify(entry) === JSON.stringify(hookEntry(event))
+type Entries = Extract<Target, { kind: "entries" }>
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+const isOwn = (target: Entries, event: string, entry: unknown) => same(entry, target.events[event])
 /** What earlier versions wrote. Still Hotpaint's own, so an upgrade replaces it. */
-const formerEntries = (event: string) => {
-  const command = { ...hookEntry(event).hooks[0]!, async: true }
-  return [
-    { ...hookEntry(event), hooks: [command] },
-    {
-      matcher: event === "PreToolUse" ? "^(Edit|Write)$" : "^(Edit|Write|Bash)$",
-      hooks: [command],
-    },
-  ].map((entry) => JSON.stringify(entry))
-}
-const wasOwn = (entry: unknown, event: string) =>
-  !isOwn(entry, event) && formerEntries(event).includes(JSON.stringify(entry))
-const mentions = (entry: unknown) => (JSON.stringify(entry) ?? "").includes(HOOK_MARK)
+const wasOwn = (target: Entries, event: string, entry: unknown) =>
+  !isOwn(target, event, entry) &&
+  (target.former?.(event) ?? []).some((former) => same(former, entry))
+const mentions = (entry: unknown) =>
+  /hotpaint\/(dist\/hook\.cjs|hook\b)/.test(JSON.stringify(entry) ?? "")
 
-function entriesOf(text: string, event: string): unknown[] | null {
-  const hooks = parseSettings(text)?.hooks as Record<string, unknown> | undefined
-  if (hooks === undefined) return []
-  if (typeof hooks !== "object" || hooks === null || Array.isArray(hooks)) return null
-  const entries = hooks[event]
+const pathOf = (target: Entries, ...rest: (string | number)[]) =>
+  target.container === null ? rest : [target.container, ...rest]
+
+function entriesOf(text: string, target: Entries, event: string): unknown[] | null {
+  const top = parseSettings(text)
+  const events = (target.container === null ? top : top?.[target.container]) as
+    Record<string, unknown> | null | undefined
+  if (events === undefined) return []
+  if (typeof events !== "object" || events === null || Array.isArray(events)) return null
+  const entries = events[event]
   return entries === undefined ? [] : Array.isArray(entries) ? entries : null
 }
 
 export type HookPlan = { text: string; added: string[]; conflict: boolean }
 
-export function addHooks(text: string): HookPlan {
+export function addHooks(text: string, target: Entries = CLAUDE): HookPlan {
   const added: string[] = []
   let next = text.trim() === "" ? "{}\n" : text
-  for (const event of HOOK_EVENTS) {
-    const entries = entriesOf(next, event)
+  for (const [key, value] of Object.entries(target.required ?? {}))
+    if (!hasKey(next, [key])) next = applyEdits(next, modify(next, [key], value, formatOf(next)))
+  for (const [event, entry] of Object.entries(target.events)) {
+    const entries = entriesOf(next, target, event)
     if (entries === null) return { text, added: [], conflict: true }
-    if (entries.some((entry) => isOwn(entry, event))) continue
-    const former = entries.findIndex((entry) => wasOwn(entry, event))
+    if (entries.some((other) => isOwn(target, event, other))) continue
+    const path = pathOf(target, event)
+    const former = entries.findIndex((other) => wasOwn(target, event, other))
     if (former >= 0) {
-      const edits = modify(next, ["hooks", event, former], hookEntry(event), formatOf(next))
-      next = applyEdits(next, edits)
+      next = applyEdits(next, modify(next, [...path, former], entry, formatOf(next)))
       continue
     }
     if (entries.some(mentions)) return { text, added: [], conflict: true }
-    const exists = entries.length > 0 || hasKey(next, ["hooks", event])
-    const edits = exists
-      ? modify(next, ["hooks", event, entries.length], hookEntry(event), {
+    const edits = hasKey(next, path)
+      ? modify(next, [...path, entries.length], entry, {
           ...formatOf(next),
           isArrayInsertion: true,
         })
-      : modify(next, ["hooks", event], [hookEntry(event)], formatOf(next))
+      : modify(next, path, [entry], formatOf(next))
     next = applyEdits(next, edits)
     added.push(event)
   }
   return { text: next, added, conflict: false }
 }
 
-function hasKey(text: string, path: string[]): boolean {
+/** The file with Hotpaint's hooks in it, or null when that cannot be done safely. */
+export function hookFile(target: Target, text: string | null): string | null {
+  if (target.kind === "file") return text === null || text === target.text ? target.text : null
+  if (text !== null && text.trim() !== "" && !parseSettings(text)) return null
+  const hooks = addHooks(text ?? "", target)
+  return hooks.conflict ? null : hooks.text
+}
+
+export type HookState = "ready" | "missing" | "outdated" | "conflict"
+
+/** What `init` would find in the hook file of an agent. */
+export function hookState(target: Target, text: string | null): HookState {
+  if (text === null || text.trim() === "") return "missing"
+  const after = hookFile(target, text)
+  if (after === text) return "ready"
+  if (after === null) return "conflict"
+  const own = target.kind === "entries" && removeHooks(text, [], target).state !== "absent"
+  return own ? "outdated" : "missing"
+}
+
+function hasKey(text: string, path: (string | number)[]): boolean {
   let value: unknown = parseSettings(text)
   for (const key of path) {
     if (typeof value !== "object" || value === null || !Object.hasOwn(value, key)) return false
-    value = (value as Record<string, unknown>)[key]
+    value = (value as Record<string | number, unknown>)[key]
   }
   return true
 }
 
 /** Remove exact entries. Containers disappear only when `init` created them. */
-export function removeHooks(text: string, created: string[]): Removal {
-  if (parseSettings(text) === null)
-    return { text, state: text.includes(HOOK_MARK) ? "conflict" : "absent" }
+export function removeHooks(text: string, created: string[], target: Entries = CLAUDE): Removal {
+  if (parseSettings(text) === null) return { text, state: mentions(text) ? "conflict" : "absent" }
   let next = text
   let state: Removal["state"] = "absent"
-  for (const event of HOOK_EVENTS) {
-    const entries = entriesOf(next, event) ?? []
+  const drop = (path: (string | number)[]) =>
+    (next = applyEdits(next, modify(next, path, undefined, formatOf(next))))
+  for (const event of Object.keys(target.events)) {
+    const entries = entriesOf(next, target, event) ?? []
     for (let index = entries.length - 1; index >= 0; index--) {
-      if (isOwn(entries[index], event) || wasOwn(entries[index], event)) {
-        const path = entries.length === 1 && created.includes(event) ? [event] : [event, index]
-        next = applyEdits(next, modify(next, ["hooks", ...path], undefined, formatOf(next)))
+      const entry = entries[index]
+      if (isOwn(target, event, entry) || wasOwn(target, event, entry)) {
+        const whole = entriesOf(next, target, event)!.length === 1 && created.includes(event)
+        drop(whole ? pathOf(target, event) : pathOf(target, event, index))
         if (state === "absent") state = "removed"
-      } else if (mentions(entries[index])) state = "conflict"
+      } else if (mentions(entry)) state = "conflict"
     }
   }
-  const hooks = parseSettings(next)?.hooks
-  if (created.includes("hooks") && hooks && Object.keys(hooks).length === 0)
-    next = applyEdits(next, modify(next, ["hooks"], undefined, formatOf(next)))
+  const { container } = target
+  const isEmpty = (value: unknown) =>
+    typeof value === "object" && value !== null && Object.keys(value).length === 0
+  if (container !== null && created.includes(container))
+    if (isEmpty(parseSettings(next)?.[container])) drop([container])
+  // A key such as the version of the format stays as long as anything else is in the file.
+  const rest = Object.entries(parseSettings(next) ?? {})
+  if (rest.every(([key, value]) => created.includes(key) && same(value, target.required?.[key])))
+    for (const [key] of rest) drop([key])
   return { text: next, state }
 }
 
-/** Containers that `addHooks` would have to create in this file. */
-export function missingHookKeys(text: string): string[] {
-  const missing: string[] = HOOK_EVENTS.filter((event) => !hasKey(text, ["hooks", event]))
-  return hasKey(text, ["hooks"]) ? missing : ["hooks", ...missing]
+/** Keys that `addHooks` would have to create in this file. */
+export function missingHookKeys(text: string, target: Entries = CLAUDE): string[] {
+  return [
+    ...Object.keys(target.required ?? {}).filter((key) => !hasKey(text, [key])),
+    ...(target.container === null || hasKey(text, [target.container]) ? [] : [target.container]),
+    ...Object.keys(target.events).filter((event) => !hasKey(text, pathOf(target, event))),
+  ]
 }
 
 export function setDevScript(text: string, command: string): string {

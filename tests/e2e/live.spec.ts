@@ -306,3 +306,21 @@ test("E55 painted items of a list without keys make room as whole boxes", async 
   expect(Math.max(...steps)).toBeLessThan(20)
   expect(Math.min(...steps)).toBeGreaterThan(-1)
 })
+
+test("E59 an edit that lands while the page is being measured shows no new look early", async ({
+  app,
+}) => {
+  await app.open("/live")
+  // A measurement waits for a transition of the page to end, here for up to 1.5 s.
+  await app.page.evaluate(() => {
+    const after = document.getElementById("after")!
+    after.animate([{ letterSpacing: "0px" }, { letterSpacing: "1px" }], 4000)
+    after.className = "changed"
+  })
+  await app.page.waitForTimeout(200)
+  const samples = await write(app, ["width: 200, height: 40", "width: 320, height: 40"])
+  const grown = travelled(samples, (s) => s.live.sized?.width)
+  expect(grown.distance).toBeGreaterThan(100)
+  expect(grown.heldUntilCue).toBe(true)
+  expect(grown.oneWay).toBe(true)
+})

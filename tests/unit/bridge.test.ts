@@ -8,6 +8,7 @@ import {
   discoveryPath,
   isLive,
   readDiscovery,
+  readStatus,
   removeDiscovery,
   writeDiscovery,
 } from "../../src/server/discovery"
@@ -190,4 +191,27 @@ test("the liveness check never reveals the run", async () => {
   const known = await fetch(`${url}?run=${bridge.run}`)
   expect(known.status).toBe(204)
   expect(await known.text()).toBe("")
+})
+
+test("the status tells which hooks reported and how many pages are connected, to the owner only", async () => {
+  const discovery = {
+    v: 1 as const,
+    run: bridge.run,
+    port: bridge.port,
+    token: bridge.token,
+    pid: 1,
+  }
+  expect(await readStatus(discovery)).toEqual({ tabs: 0, agents: {} })
+  bridge.setAppPort(4321)
+  await tab("http://localhost:4321").ready
+  const before = Date.now()
+  await post(JSON.stringify(hook({ agent: "codex" })))
+  // Started with `hotpaint run`: that proves nothing about hooks.
+  await post(JSON.stringify(hook({ agent: "aider", tool: "hotpaint-run" })))
+  const status = await readStatus(discovery)
+  expect(status).toMatchObject({ tabs: 1 })
+  expect(Object.keys(status!.agents)).toEqual(["codex"])
+  expect(status!.agents.codex).toBeGreaterThanOrEqual(before)
+  expect(await readStatus({ ...discovery, token: "wrong" })).toBeNull()
+  expect((await fetch(`http://127.0.0.1:${bridge.port}/v1/status`)).status).toBe(401)
 })

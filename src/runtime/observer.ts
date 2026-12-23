@@ -1,10 +1,21 @@
-import { fingerprint, textToken, wordToken, type Notice, type Owner } from "../shared/protocol"
+import {
+  fingerprint,
+  normalizeText,
+  isAgentOwner,
+  textToken,
+  wordToken,
+  type Notice,
+  type Owner,
+} from "../shared/protocol"
 import type { Player } from "../overlay/queue"
+import type { MissedOffer } from "../overlay/root"
 import { diffFrames, foldChange, onlyDigitsDiffer } from "./diff"
-import { choose, Edits, LATE_WINDOW, MAX_FOCAL, RENDER_WINDOW } from "./edits"
+import { authorOf, choose, Edits, LATE_WINDOW, MAX_FOCAL, RENDER_WINDOW, type Edit } from "./edits"
+import { isMissedEdit, Missed, rebase } from "./missed"
 import { Restless } from "./noise"
-import { hasFiniteAnimation, isExcluded, Registry } from "./snapshot"
+import { hasFiniteAnimation, isExcluded, ownText, Registry, toViewport } from "./snapshot"
 import { changedSelectors, readRules, ruleMatcher } from "./rules"
+import { Tour } from "./tour"
 import type { Frame, Shift, TargetChange } from "./types"
 
 const QUIET = 120
@@ -14,7 +25,13 @@ const SAMPLES = [150, 450, 900, 1800, 3200]
 const USER_WINDOW = 500
 const USER_DOUBT = 1500
 const NAVIGATION_WINDOW = 1000
+/** Without any input for this long, nobody may be looking at a page that is in view. */
+const AWAY = 120_000
 const RING = 8
+/** How long the contents of a page that was just entered may take to arrive. */
+const ARRIVAL = 8000
+const MAX_ELSEWHERE = 50
+const STORAGE_KEY = "hotpaint:missed"
 /** Past this age, replaying an edit would visibly rewind a page the user has already read. */
 const REWIND_LIMIT = 600
 
@@ -29,7 +46,12 @@ const OLD_TEXT = 5000
 /** An element that was rewritten, and fingerprints of the words that came and went. */
 type Witness = { element: Element; at: number; tokens: Set<string> }
 
+/** An edit that changed nothing on the page that was open: only its new words are known. */
+type Elsewhere = { owner: string; page: string; added: string[] }
+
 type Revision = { at: number; changes: TargetChange[]; counters: Set<string>; shifts: Shift[] }
+
+type Labels = (change: TargetChange) => string
 
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 
@@ -38,6 +60,15 @@ export class Observer {
   private registry = new Registry(() => this.invalidate("layout"))
   private edits = new Edits()
   private witnesses: Witness[] = []
+  /** Elements that came to the page, for those that came where nobody could see them. */
+  private born: { element: Element; at: number }[] = []
+  /** When the change of an element was last shown. */
+  private presented = new Map<string, number>()
+  private elsewhere: Elsewhere[] = []
+  /** Until when a page that was just entered is searched for the edits made to it before. */
+  private arrivingUntil = -Infinity
+  /** Somebody is back, and is offered what may have been missed. */
+  private offering = false
   /** What a text node said before the page rewrote it. Never leaves the page. */
   private oldTexts = new WeakMap<Node, { text: string; at: number }>()
   /** Style rules as they were before the first open edit. */
@@ -48,7 +79,7 @@ export class Observer {
   private arrivals: Notice[] = []
   private readyAt = 0
   /** Key for the fingerprints, from the bridge. */
-  salt = ""
+  private salt = ""
   private stable: Frame = new Map()
   private ring: Revision[] = []
   private revision = 0
@@ -67,6 +98,18 @@ export class Observer {
   private sampleTimers = new Set<number>()
   private userAt = -Infinity
   private returning = false
+  private hiddenAt = 0
+  /** Last sign of a person at this page, a mere pointer move included. */
+  private presentAt = performance.now()
+  private missed = new Missed()
+  /** Hotpaint itself scrolls to a missed edit. */
+  private guiding = false
+  readonly tour = new Tour({
+    next: () => this.playMissed(),
+    idle: () => this.player.idle(),
+    busy: () => this.edits.open.some((edit) => !edit.shown),
+    changed: () => this.offer(),
+  })
   private suppressUntil = 0
   private restless = new Restless()
   private textSince = new Map<string, { text: string; at: number }>()
@@ -87,6 +130,8 @@ export class Observer {
     private seen: (seq: number) => void = () => {},
     /** Started by taking the pause away, not by loading the page. */
     private resumed = false,
+    /** Told which missed edits can be looked at. */
+    private onMissed: (offer: MissedOffer) => void = () => {},
   ) {
     player.resolve = (uid) => this.registry.node(uid)
     player.oldText = (node) => {
@@ -111,6 +156,7 @@ export class Observer {
 
   dispose() {
     this.disposed = true
+    this.tour.stop()
     this.listeners.abort()
     this.mutations.disconnect()
     this.registry.dispose()
@@ -118,6 +164,257 @@ export class Observer {
     clearTimeout(this.expiryTimer)
     this.clearSamples()
     this.player.cancel()
+    this.dismissMissed()
+  }
+
+  /** The bridge is there. Its key also tells whether what is stored belongs to this run. */
+  meet(salt: string) {
+    const first = this.salt === ""
+    this.salt = salt
+    if (!first) return
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? "null") as {
+        salt?: string
+        missed?: unknown[]
+        elsewhere?: Elsewhere[]
+      } | null
+      if (saved?.salt !== salt) return
+      this.missed.restore((saved.missed ?? []).filter(isMissedEdit))
+      this.elsewhere = [...(saved.elsewhere ?? []), ...this.elsewhere]
+      this.arrivingUntil = performance.now() + ARRIVAL
+      if (this.ready) this.arrive()
+      this.offer()
+    } catch {
+      // Without storage a reload forgets what was missed.
+    }
+  }
+
+  /** Keep the offer and what a reload needs in step with the list. */
+  private offer() {
+    const { certain, unsure } = this.missed.count(this.url)
+    if (unsure === 0) this.offering = false
+    this.onMissed({
+      count: certain + (this.offering ? unsure : 0),
+      certain: certain > 0,
+      touring: this.tour.active,
+    })
+    if (this.salt === "") return
+    try {
+      const missed = this.missed.save()
+      if (missed.length === 0 && this.elsewhere.length === 0) sessionStorage.removeItem(STORAGE_KEY)
+      else
+        sessionStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({ salt: this.salt, missed, elsewhere: this.elsewhere }),
+        )
+    } catch {
+      // Blocked or full. The list then lasts until the next load.
+    }
+  }
+
+  /** Bring up to date what waits for a look, and keep what may not have been seen. */
+  private keep(changes: TargetChange[], away: "certain" | "unsure" | null, label: Labels) {
+    for (const change of changes)
+      if (away === null) this.missed.update(change)
+      else {
+        const certain = away === "certain"
+        this.missed.add({ change, label: label(change), page: this.url, certain })
+      }
+    this.offer()
+  }
+
+  /**
+   * Somebody is at the page. If it was left alone for long, they may have watched or not, so
+   * the edits of that time are offered until they are played or dismissed.
+   */
+  private present() {
+    this.presentAt = performance.now()
+    if (this.offering || this.missed.count(this.url).unsure === 0) return
+    this.offering = true
+    this.offer()
+  }
+
+  dismissMissed() {
+    this.tour.stop()
+    this.missed.clear()
+    this.offer()
+  }
+
+  /**
+   * What an edit changed where it could not be seen: below or above the part of the page in
+   * view. The page itself says so, by the words and class names it rewrote and the elements
+   * it added.
+   */
+  private overlooked(edit: Edit): boolean {
+    if (!isAgentOwner(edit.owner)) return false
+    const since = edit.receivedAt - LATE_WINDOW
+    const outside = this.registry.outOfView()
+    if (outside.length === 0) return false
+    const hit = new Set<Element>()
+    /** The followed element that stands for one that was touched. */
+    const mark = (touched: Element) => {
+      const element =
+        outside.find((candidate) => candidate === touched) ??
+        outside.find((candidate) => touched.contains(candidate)) ??
+        outside.find((candidate) => candidate.contains(touched))
+      if (element) hit.add(element)
+    }
+    const { salt } = this
+    const wasShown = (element: Element) => {
+      const uid = this.registry.find(element)
+      return uid !== undefined && (this.presented.get(uid) ?? -Infinity) >= since
+    }
+    const rewritten = this.witnesses.filter(({ at, element }) => at >= since && element.isConnected)
+    // The same change in view was enough: nobody misses the other ninety rows of a table.
+    const seen = new Set(
+      rewritten.flatMap(({ element, tokens }) => (wasShown(element) ? [...tokens] : [])),
+    )
+    for (const element of this.registry.all())
+      if (wasShown(element)) seen.add(fingerprint(salt, textToken(ownText(element))))
+    const news = (token: string) => edit.tokens.has(token) && !seen.has(token)
+    for (const { element, tokens } of rewritten) if ([...tokens].some(news)) mark(element)
+    const born = this.born.filter(({ element, at }) => at >= since && element.isConnected)
+    for (const element of outside) {
+      const text = ownText(element)
+      if (text === "" || !born.some(({ element: root }) => root.contains(element))) continue
+      const token = fingerprint(salt, textToken(text))
+      if (edit.added.has(token) && !seen.has(token)) hit.add(element)
+    }
+    if (edit.kind === "style" && !edit.shown && this.rulesBefore) {
+      const selectors = changedSelectors(this.rulesBefore, readRules())
+      const matches = ruleMatcher(selectors, this.registry.all())
+      if (selectors.length > 0)
+        for (const element of outside) if (matches(element) === element) hit.add(element)
+    }
+    const fresh = [...hit].filter((element) => {
+      if (wasShown(element)) return false
+      // What contains another one of them speaks for it.
+      return ![...hit].some((other) => other !== element && other.contains(element))
+    })
+    for (const element of fresh.slice(0, MAX_FOCAL)) this.pointOut(element, edit.owner)
+    if (fresh.length > 0) {
+      this.log(`edit ${edit.seq}: ${fresh.length} places outside of the view, kept as missed`)
+      this.offer()
+    }
+    return hit.size > 0
+  }
+
+  /** Keep a place whose change was not measured. Its old words may still be known. */
+  private pointOut(element: Element, label: string) {
+    const after = this.registry.measure(element, this.revision)
+    const { uid } = after
+    const old = normalizeText(
+      [...element.childNodes]
+        .filter((node) => node.nodeType === Node.TEXT_NODE)
+        .map((node) => this.player.oldText(node as Text) ?? node.nodeValue ?? "")
+        .join(""),
+    )
+    const replay = old !== "" && old !== after.text
+    this.missed.add({
+      change: {
+        uid,
+        before: replay ? { ...after, text: old } : after,
+        after,
+        actions: replay
+          ? [{ kind: "text", uid, before: old, after: after.text }]
+          : [{ kind: "appear", uid }],
+      },
+      label,
+      page: this.url,
+      certain: true,
+      still: !replay,
+    })
+  }
+
+  /** On a page that was just entered: find the words that edits brought to it before. */
+  private arrive() {
+    if (performance.now() > this.arrivingUntil) return
+    this.missed.relink(this.url, (known) => {
+      const element = this.registry.locate(known)
+      return element && this.registry.measure(element, this.revision).uid
+    })
+    const waiting = this.elsewhere.filter(({ page }) => page !== this.url)
+    if (waiting.length === 0) return
+    const found: { element: Element; owner: string }[] = []
+    const texts = this.registry.all().flatMap((element) => {
+      const text = ownText(element)
+      return text === "" || element.getClientRects().length === 0
+        ? []
+        : [{ element, token: fingerprint(this.salt, textToken(text)) }]
+    })
+    for (const edit of waiting) {
+      const added = new Set(edit.added)
+      const places = texts.filter(({ token }) => added.has(token)).slice(0, MAX_FOCAL)
+      if (places.length === 0) continue
+      this.elsewhere = this.elsewhere.filter((other) => other !== edit)
+      for (const { element } of places) found.push({ element, owner: edit.owner })
+    }
+    if (found.length === 0) return
+    for (const { element, owner } of found) this.pointOut(element, owner)
+    this.log(`${found.length} places carry text of edits made while another page was open`)
+    this.offer()
+  }
+
+  private remote(edit: { owner: Owner | null; page: string; added: Iterable<string> }) {
+    if (!isAgentOwner(edit.owner)) return
+    const added = [...edit.added]
+    if (added.length === 0) return
+    const entry = { owner: edit.owner, page: edit.page, added }
+    this.elsewhere = [...this.elsewhere, entry].slice(-MAX_ELSEWHERE)
+    if (edit.page !== this.url) this.arrive()
+    this.offer()
+  }
+
+  showMissed() {
+    this.tour.stop()
+    return this.playMissed()
+  }
+
+  stopTour() {
+    this.tour.stop()
+    this.player.cancel()
+  }
+
+  /** Go to the next missed edit and play it where its element stands now. False without one. */
+  private async playMissed(): Promise<boolean> {
+    if (this.guiding || this.disposed) return false
+    this.guiding = true
+    try {
+      this.player.cancel()
+      for (let edit = this.missed.take(this.url); edit; edit = this.missed.take(this.url)) {
+        const { change } = edit
+        const gone = change.actions.find((action) => action.kind === "leave")
+        if (gone?.kind === "leave") {
+          const { y, height } = toViewport(gone.rect)
+          if (y < 0 || y + height > window.innerHeight)
+            window.scrollBy({ top: y + height / 2 - window.innerHeight / 2, behavior: "instant" })
+        }
+        const element = gone ? undefined : this.registry.locate(change.after)
+        // The element is not on this page any more, so there is nothing to point at.
+        if (!gone && !element?.getClientRects().length) continue
+        if (element && element !== document.body) {
+          const box = element.getBoundingClientRect()
+          if (box.top < 0 || box.bottom > window.innerHeight)
+            element.scrollIntoView({ block: "center", behavior: "instant" })
+        }
+        // The scroll event comes with the next frame and must not end the cue.
+        await nextFrame()
+        await nextFrame()
+        if (this.disposed) return false
+        this.reset()
+        const { change: now, still: outdated } = element
+          ? rebase(change, this.registry.measure(element, this.revision))
+          : { change, still: false }
+        const still = outdated || edit.still === true
+        this.log(`missed edit shown${outdated ? ", still: it changed again since" : ""}`)
+        this.player.play({ changes: [now], label: edit.label, brief: still })
+        return true
+      }
+      return false
+    } finally {
+      this.guiding = false
+      if (!this.disposed) this.offer()
+    }
   }
 
   /** A UI file changed on disk. The page is expected to follow. */
@@ -148,7 +445,7 @@ export class Observer {
     }
     // Absorb unrelated drift so the before state is the one the edit starts from.
     if (this.ready && !this.dirty && !this.settling) this.baseline()
-    this.edits.add(notice, now)
+    this.edits.add(notice, now, this.url)
     this.log(`edit ${notice.seq}: ${notice.kind} file changed, owner ${notice.owner ?? "pending"}`)
     this.claim()
     this.clearSamples()
@@ -199,15 +496,21 @@ export class Observer {
     const { signal } = this.listeners
     const options = { capture: true, passive: true, signal }
     const onUser = (event: Event) => {
+      // Escape ends everything, also with the focus on a button of Hotpaint.
+      if (event instanceof KeyboardEvent && event.key === "Escape") this.tour.stop()
       if (event.target instanceof Element && event.target.closest("hotpaint-overlay")) return
       // The click that brings the window back must not erase what it came back to see.
       if (this.returning) return
+      if (this.guiding && event.type === "scroll") return
+      this.tour.stop()
+      this.present()
       this.userAt = performance.now()
       this.suppressUntil = Math.max(this.suppressUntil, this.userAt + USER_WINDOW)
       this.reset()
     }
     for (const type of ["pointerdown", "keydown", "input", "wheel", "touchmove"])
       window.addEventListener(type, onUser, options)
+    window.addEventListener("pointermove", () => this.present(), options)
     window.addEventListener("resize", onUser, options)
     window.addEventListener("scroll", onUser, options)
     window.addEventListener("pageshow", (event) => event.persisted && this.reset(), { signal })
@@ -216,17 +519,25 @@ export class Observer {
   }
 
   /**
-   * The page as it was when the tab was hidden stays the baseline while Claude edits behind
+   * The page as it was when the tab was hidden stays the baseline while an agent edits behind
    * the user's back, so that coming back shows where.
    */
   private onVisibility() {
     if (document.visibilityState !== "visible") {
+      this.hiddenAt = performance.now()
+      this.tour.stop()
       this.player.cancel()
       return
     }
+    this.present()
     const url = location.pathname + location.search
     if (this.backlog.length === 0 || !this.ready || url !== this.url) {
-      for (const { seq } of this.backlog.splice(0)) this.seen(seq)
+      const page = this.url
+      for (const notice of this.backlog.splice(0)) {
+        this.seen(notice.seq)
+        this.remote({ ...notice, page })
+      }
+      this.checkRoute()
       return this.reset()
     }
     this.player.cancel()
@@ -244,15 +555,37 @@ export class Observer {
     const notices = this.arrivals.filter((notice) => notice.owner !== null)
     if (notices.length < this.arrivals.length) return
     this.arrivals = []
-    const added = new Set(
-      notices.filter((notice) => notice.owner === "claude").flatMap((notice) => notice.added),
-    )
     for (const { seq } of notices) this.seen(seq)
-    const found = [...this.stable.values()].filter(
-      ({ text }) => text !== "" && added.has(fingerprint(this.salt, textToken(text))),
+    const theirs = notices.filter((notice) => isAgentOwner(notice.owner)).reverse()
+    if (theirs.length === 0) return
+    /** The last of them whose new text this is. */
+    const authorOf = (text: string) => {
+      const token = text === "" ? "" : fingerprint(this.salt, textToken(text))
+      return theirs.find((notice) => notice.added.includes(token))
+    }
+    const authors = new Map<string, string>()
+    const explained = new Set<Notice>()
+    const found = [...this.stable.values()].filter(({ uid, text }) => {
+      const notice = authorOf(text)
+      if (!notice) return false
+      explained.add(notice)
+      authors.set(uid, notice.owner!)
+      return true
+    })
+    let below = 0
+    for (const element of this.registry.outOfView()) {
+      const notice = authorOf(ownText(element))
+      if (!notice) continue
+      explained.add(notice)
+      if (below++ < MAX_FOCAL) this.pointOut(element, notice.owner!)
+    }
+    for (const notice of theirs)
+      if (!explained.has(notice)) this.remote({ ...notice, page: this.url })
+    this.offer()
+    this.log(
+      `after a reload: ${found.length} places carry text of the edits before it, ` +
+        `${below} more are out of view`,
     )
-    if (added.size === 0) return
-    this.log(`after a reload: ${found.length} places carry text of the edits before it`)
     this.player.play({
       changes: found.slice(0, MAX_FOCAL).map((snapshot) => ({
         uid: snapshot.uid,
@@ -260,7 +593,8 @@ export class Observer {
         after: snapshot,
         actions: [{ kind: "appear", uid: snapshot.uid }],
       })),
-      label: "claude",
+      label: theirs[0]!.owner,
+      authors,
       brief: true,
     })
   }
@@ -286,6 +620,10 @@ export class Observer {
         for (const word of now) if (!old.has(word)) mark(wordToken(word))
       }
     } else {
+      for (const node of record.addedNodes)
+        if (node instanceof Element && !isForeign(node))
+          this.born.push({ element: node, at: performance.now() })
+      if (this.born.length > MAX_EVIDENCE) this.born.splice(0, this.born.length - MAX_EVIDENCE)
       const texts = [...record.addedNodes, ...record.removedNodes].filter(
         (node): node is Text => node.nodeType === Node.TEXT_NODE,
       )
@@ -355,7 +693,10 @@ export class Observer {
     const url = location.pathname + location.search
     if (url === this.url) return
     this.url = url
+    this.tour.stop()
     this.suppressUntil = performance.now() + NAVIGATION_WINDOW
+    this.arrivingUntil = performance.now() + ARRIVAL
+    this.offer()
     this.reset()
   }
 
@@ -393,7 +734,7 @@ export class Observer {
   }
 
   /**
-   * The page changes right after a file of Claude did. This runs before the browser paints
+   * The page changes right after an agent changed a file. This runs before the browser paints
    * that change, so the cue can start from the old look without the new one flashing first.
    * Whatever is not final yet, such as a stylesheet still on its way, is picked up by the
    * usual settled measurement afterwards.
@@ -401,12 +742,13 @@ export class Observer {
   private hurry() {
     const edits = this.edits.open
     if (edits.length === 0) return
-    if (edits.some((edit) => edit.owner !== "claude")) {
+    if (edits.some((edit) => !isAgentOwner(edit.owner))) {
       if (edits.some((edit) => edit.owner === null))
         this.log("the page changed before the owner was known: the cue starts a moment late")
       return
     }
-    if (!this.connected || !this.ready || this.settling || this.rebaseline || this.returning) return
+    // A measurement that is under way does not matter: it will find nothing new after this.
+    if (!this.connected || !this.ready || this.rebaseline || this.returning) return
     if (document.visibilityState !== "visible" || performance.now() < this.suppressUntil) return
     this.commit(this.capture())
   }
@@ -495,33 +837,48 @@ export class Observer {
       this.ready = true
       const changes = diffFrames(before, frame)
       const hits = this.ruleHits(changes)
+      const away = new Edits()
+      for (const notice of notices) away.add(notice, this.hiddenAt, this.url)
+      const evidence = this.evidenceFor(changes, -Infinity)
+      const label = (change: TargetChange) => authorOf(change, away.open, this.salt, evidence)!
+      const idle = silent || !notices.some((notice) => isAgentOwner(notice.owner))
+      const choice = idle
+        ? null
+        : choose(
+            changes,
+            away.open,
+            this.salt,
+            evidence,
+            hits,
+            this.restless.noisy(changes, now, true),
+          )
+      for (const { uid } of choice?.all ?? []) this.presented.set(uid, now)
+      let outside = false
+      for (const edit of away.open) if (this.overlooked(edit)) outside = true
+      // Nothing here has to do with them, so they belong to a page that is not open.
+      if (!choice && !outside) for (const edit of away.open) this.remote(edit)
       if (this.edits.open.length === 0) this.rulesBefore = null
-      if (silent || !notices.some((notice) => notice.owner === "claude")) {
-        this.log(`return: ${notices.length} edits, none of Claude or nothing to compare`)
+      if (idle) {
+        this.log(`return: ${notices.length} edits, none of an agent or nothing to compare`)
         return
       }
-      const away = new Edits()
-      for (const notice of notices) away.add(notice, now)
-      const choice = choose(
-        changes,
-        away.open,
-        this.salt,
-        this.evidenceFor(changes, -Infinity),
-        hits,
-        this.restless.noisy(changes, now, true),
-      )
       this.log(
         choice
           ? `return: ${choice.changes.length} of ${choice.total} places shown, ${choice.level}`
           : `return: ${notices.length} edits, the page looks the same`,
       )
       // The moment has passed, so this says where and does not replay.
-      if (choice) this.player.play({ changes: choice.changes, label: "claude", brief: true })
+      if (!choice) return
+      const { changes: shown, all } = choice
+      const authors = new Map(shown.map((change) => [change.uid, label(change)]))
+      this.player.play({ changes: shown, label: label(shown[0]!), authors, brief: true })
+      this.keep(all, "certain", label)
       return
     }
     this.ready = true
     const since = this.textSince
     this.remember(frame, now)
+    this.arrive()
     if (this.arrivals.length > 0) this.greet()
     if (silent) return
 
@@ -591,26 +948,23 @@ export class Observer {
       if (edits.length === 0 || edits.some((edit) => edit.owner === null)) continue
       const changes = revision.changes
       revision.changes = []
-      if (!edits.some((edit) => edit.owner === "claude")) {
+      if (!edits.some((edit) => isAgentOwner(edit.owner))) {
         this.log(`${changes.length} places changed after your own edit: not shown`)
         continue
       }
       const since = Math.min(...edits.map((edit) => edit.receivedAt)) - LATE_WINDOW
       const hits = this.ruleHits(changes)
-      const choice = choose(
-        changes,
-        edits,
-        this.salt,
-        this.evidenceFor(changes, since),
-        hits,
-        noisy,
-      )
+      const evidence = this.evidenceFor(changes, since)
+      const choice = choose(changes, edits, this.salt, evidence, hits, noisy)
       if (!choice) {
         this.log(`${changes.length} places changed, none in a way the edit explains: not shown`)
         continue
       }
       // A guess next to a click of the user could be the click.
-      const label = choice.level === "visual" && now - this.userAt <= USER_DOUBT ? null : "claude"
+      const author = (change: TargetChange) => authorOf(change, edits, this.salt, evidence)!
+      const doubtful = choice.level === "visual" && now - this.userAt <= USER_DOUBT
+      const label = doubtful ? null : author(choice.changes[0]!)
+      const authors = new Map(choice.changes.map((change) => [change.uid, author(change)]))
       for (const edit of edits) edit.shown = choice.level
       // Owned edits are not ticks, however quickly they follow each other.
       for (const change of choice.changes) {
@@ -619,11 +973,19 @@ export class Observer {
         if (known) known.at = -Infinity
       }
       const brief = now - revision.at > REWIND_LIMIT
+      for (const { uid } of choice.all) this.presented.set(uid, now)
+      if (label) this.keep(choice.all, now - this.presentAt > AWAY ? "unsure" : null, author)
       this.log(
         `shown: ${choice.changes.length} of ${choice.total} places, ${choice.level}` +
           `${label ? "" : ", unnamed"}${brief ? ", still" : ""}`,
       )
-      this.player.play({ changes: choice.changes, label, brief, shifts: revision.shifts })
+      this.player.play({
+        changes: choice.changes,
+        label,
+        authors,
+        brief,
+        shifts: revision.shifts,
+      })
     }
     this.ring = this.ring.filter(({ changes }) => changes.length > 0)
   }
@@ -636,7 +998,10 @@ export class Observer {
     this.expiryTimer = window.setTimeout(
       () => {
         for (const edit of this.edits.expire(performance.now())) {
-          if (!edit.shown) this.log(`edit ${edit.seq}: the page did not change`)
+          if (!this.overlooked(edit) && !edit.shown) {
+            this.log(`edit ${edit.seq}: the page did not change`)
+            this.remote(edit)
+          }
           this.seen(edit.seq)
         }
         if (this.edits.open.length === 0) {

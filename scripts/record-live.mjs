@@ -107,7 +107,8 @@ rmSync(work, { recursive: true, force: true })
 mkdirSync(work, { recursive: true })
 mkdirSync(out, { recursive: true })
 sh("npm", ["pack", "--pack-destination", work], repo)
-const tarball = join(work, "hotpaint-0.1.0.tgz")
+const { version } = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))
+const tarball = join(work, `hotpaint-${version}.tgz`)
 cpSync(join(repo, "playground/next-app"), app, {
   recursive: true,
   filter: (path) => !/\/(node_modules|\.next)$/.test(path),
@@ -290,12 +291,12 @@ try {
   dev.kill("SIGINT")
   await devClosed
 }
-const version = spawnSync("claude", ["--version"], { encoding: "utf8" }).stdout.trim()
+const claude = spawnSync("claude", ["--version"], { encoding: "utf8" }).stdout.trim()
 writeFileSync(
   join(
     repo,
     `evidence/live-${[check ? (hidden ? "hidden" : "check") : "record", ...wanted].join("-")}.json`,
   ),
-  `${JSON.stringify({ claude: version, summary }, null, 2)}\n`,
+  `${JSON.stringify({ claude, summary }, null, 2)}\n`,
 )
 process.exit(0)

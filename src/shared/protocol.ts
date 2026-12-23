@@ -1,3 +1,5 @@
+import { isAgent } from "./agents"
+
 /** What a hook tells the bridge. It stays on this machine and never reaches the page. */
 /** idle: the session finished its turn, so no tool of it is running any more. */
 export type Phase = "prepare" | "complete" | "failed" | "idle"
@@ -8,18 +10,23 @@ export type HookV2 = {
   session: string
   op: string
   phase: Phase
-  agent: "claude"
+  /** Which coding agent runs the tool. */
+  agent: string
   /** Name of the tool, to be shown in the trail. */
   tool: string
   /** Alias of the one file the tool writes, when it names one. Never the path itself. */
   file?: string
   /** When the hook process started, in Unix milliseconds. */
   at: number
-  /** How long the tool ran, when Claude Code reports it. */
+  /** How long the tool ran, when the agent reports it. */
   spanMs?: number
 }
 
-export type Owner = "claude" | "user"
+/** The agent that made a change, or `user` for the developer. */
+export type Owner = string
+
+export const isAgentOwner = (owner: Owner | null): owner is string =>
+  owner !== null && owner !== "user"
 
 /**
  * A UI file changed on disk. `removed` and `added` are fingerprints of the visible texts and
@@ -76,7 +83,7 @@ export function parseHook(value: unknown): HookV2 | null {
   if (!isRecord(value)) return null
   if (Object.keys(value).some((key) => !HOOK_FIELDS.has(key))) return null
   const { v, run, session, op, phase, agent, tool, file, at, spanMs } = value
-  if (v !== 2 || agent !== "claude" || !PHASES.has(phase)) return null
+  if (v !== 2 || !isAgent(agent) || !PHASES.has(phase)) return null
   if (!isKey(run) || !isKey(session) || !isKey(op)) return null
   if (typeof tool !== "string" || !/^[\w.:-]{1,64}$/.test(tool)) return null
   if (typeof at !== "number" || !Number.isFinite(at) || at < 0) return null
@@ -85,7 +92,7 @@ export function parseHook(value: unknown): HookV2 | null {
   return value as HookV2
 }
 
-const isOwner = (value: unknown): value is Owner => value === "claude" || value === "user"
+const isOwner = (value: unknown): value is Owner => value === "user" || isAgent(value)
 const isTokens = (value: unknown): value is string[] =>
   Array.isArray(value) && value.length <= MAX_TOKENS && value.every(isKey)
 
