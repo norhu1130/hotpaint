@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { type App, type Box, count, expect, type Sample, test, travelled } from "./app"
+import { type App, type Box, count, expect, type Sample, test, travelled, rebuilt } from "./app"
 
 const PAGE = "app/live/page.tsx"
 const named = (sample: { tag: string | null }) => sample.tag !== null
@@ -275,6 +275,7 @@ test("E55 painted items of a list without keys make room as whole boxes", async 
   const LIST = "app/list/page.tsx"
   const item = '<li style={{ background: "#dbeafe", padding: 8 }}>'
   app.write(LIST, ...Array.from({ length: 4 }, (): [string, string] => ["<li>", item]))
+  await rebuilt()
   await app.open("/list")
   await expect(app.page.locator("li").first()).toHaveCSS("padding-top", "8px")
   await app.page.waitForTimeout(1500)

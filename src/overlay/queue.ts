@@ -155,6 +155,20 @@ export class Player {
     if (!this.draining) this.drained = this.drain()
   }
 
+  /** Take back cues whose elements are gone. False when none of them plays or waits. */
+  retract(uids: Set<string>): boolean {
+    const running = this.running.filter(
+      ({ item, controller }) => uids.has(item.change.uid) && !controller.signal.aborted,
+    )
+    const waiting = this.pending.filter((item) => uids.has(item.change.uid))
+    if (running.length + waiting.length === 0) return false
+    if (running.some(({ item }) => item.batch === this.playing)) this.following?.abort()
+    for (const { controller } of running) controller.abort()
+    this.pending = this.pending.filter((item) => !waiting.includes(item))
+    this.syncHolds()
+    return true
+  }
+
   /** Resolves when nothing plays or waits any more. */
   async idle() {
     while (this.draining) await this.drained

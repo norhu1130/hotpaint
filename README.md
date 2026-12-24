@@ -33,7 +33,7 @@
 
 ## Quick start
 
-In your Next.js app, or your React app with Vite:
+In your Next.js app, or your React, Vue or Svelte app with Vite:
 
 ```sh
 npx hotpaint init
@@ -73,7 +73,7 @@ Everything stays on your machine. There is no telemetry, and production builds c
 
 ## Good to know
 
-- Hotpaint needs Next.js 16 with the App Router, or Vite 6 to 8 with React. It is tested on macOS, not yet on Windows or Linux.
+- Hotpaint needs Next.js 15.3 to 16, or Vite 6 to 8 with React, Vue or Svelte. It is tested on macOS, not yet on Windows or Linux.
 - It tells whose edit it is by time. If you save a file while your agent is working, your change can carry the agent's name.
 - It stays off in browsers that a program controls, so an agent that checks its work on a screenshot sees the finished page.
 - It animates what is in view. When it cannot tell what changed, you get a plain outline or nothing.

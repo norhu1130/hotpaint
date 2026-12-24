@@ -5,3 +5,4 @@ evidence
 package-lock.json
 fixtures
 next-env.d.ts
+*.svelte

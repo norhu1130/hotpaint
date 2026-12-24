@@ -21,6 +21,8 @@ export type Bridge = {
   token: string
   /** Allow the page origin once Next.js has reported its real port. */
   setAppPort(port: number): void
+  /** Look at a file now, before the page can change because of it. */
+  check(path: string): void
   /** Report a change of a UI file. The watcher does this. Tests call it directly. */
   publish(change: FileChange): void
   close(): Promise<void>
@@ -173,7 +175,7 @@ export async function startBridge(root?: string): Promise<Bridge> {
       resolve()
     })
   })
-  const stopWatching = root === undefined ? null : watchProject(root, publish)
+  const watching = root === undefined ? null : watchProject(root, publish)
   // A late server error must not take the dev server down with it.
   server.on("error", () => {})
 
@@ -184,9 +186,10 @@ export async function startBridge(root?: string): Promise<Bridge> {
     setAppPort(port) {
       origins = new Set([`http://localhost:${port}`, `http://127.0.0.1:${port}`])
     },
+    check: (path) => watching?.check(path),
     publish,
     async close() {
-      stopWatching?.()
+      watching?.stop()
       for (const { timer } of undecided.values()) clearTimeout(timer)
       for (const tab of tabs) tab.terminate()
       sockets.close()

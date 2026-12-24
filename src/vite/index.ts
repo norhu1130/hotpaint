@@ -50,7 +50,8 @@ function clientFor(bridge: Bridge): string {
 
 /** Loads Hotpaint into the page of a Vite dev server. A production build never sees it. */
 export default function hotpaint() {
-  let active = false
+  /** Set while the dev server runs with a bridge. */
+  let active: Bridge | null = null
   let base = "/"
   return {
     name: "hotpaint",
@@ -85,7 +86,22 @@ export default function hotpaint() {
         response.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" })
         response.end(client)
       })
-      active = true
+      active = bridge
+    },
+
+    /**
+     * Vite is about to update the page and waits for this. The page has to hear of the edit
+     * first, or the new look shows for a moment before the cue begins with the old one.
+     */
+    async handleHotUpdate({ file, read }: { file: string; read(): string | Promise<string> }) {
+      if (!active) return
+      // Waits until an editor that empties a file first has written it.
+      try {
+        await read()
+      } catch {
+        return
+      }
+      active.check(file)
     },
 
     transformIndexHtml() {

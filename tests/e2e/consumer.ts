@@ -12,6 +12,8 @@ export const TARBALL = join(WORK, `hotpaint-${version}.tgz`)
 export const PLAYGROUND = join(REPO, "playground/next-app")
 /** The playground with its lockfile normalized by the npm under test. */
 export const CLEAN = join(WORK, "clean")
+/** Another version of Next.js to test with, such as 15.3. The playground has the current one. */
+export const NEXT = process.env.HOTPAINT_NEXT
 export const TEMPLATE = join(WORK, "template")
 
 export function run(cwd: string, command: string, args: string[], env = process.env) {

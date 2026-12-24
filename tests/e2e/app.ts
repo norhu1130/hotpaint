@@ -4,7 +4,7 @@ import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { copyApp, hotpaintDev, mustRun, TEMPLATE, WORK, type Server } from "./consumer"
+import { copyApp, hotpaintDev, mustRun, NEXT, TEMPLATE, WORK, type Server } from "./consumer"
 
 export type Box = { x: number; y: number; width: number; height: number }
 export type Sample = {
@@ -368,6 +368,12 @@ export const count = (samples: Sample[], visible: (sample: Sample) => unknown) =
 
 export const center = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 })
 
+/**
+ * For a moment after a change, webpack serves the build before it, and a page that is opened
+ * then gets the change later or never. Turbopack, the default of Next.js 16, waits by itself.
+ */
+export const rebuilt = () => new Promise((resolve) => setTimeout(resolve, NEXT ? 1500 : 0))
+
 export const test = base.extend<{ app: App }, { consumer: { dir: string; server: Server } }>({
   consumer: [
     async ({}, use, info) => {
@@ -393,11 +399,16 @@ export const test = base.extend<{ app: App }, { consumer: { dir: string; server:
     },
     { scope: "worker", timeout: 120_000 },
   ],
-  app: async ({ consumer, page }, use) => {
+  app: async ({ consumer, page }, use, info) => {
     const app = new App(consumer.dir, consumer.server, page)
     await use(app)
+    if (info.status !== info.expectedStatus) {
+      const trail = await app.trail().catch(() => [])
+      await info.attach("decisions", { body: trail.join("\n"), contentType: "text/plain" })
+    }
     await page.close()
     app.restore()
+    await rebuilt()
   },
 })
 export { expect }

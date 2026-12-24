@@ -14,7 +14,8 @@ async function project() {
   writeFileSync(join(root, "app/page.tsx"), "<h1>Old words</h1>")
   writeFileSync(join(root, "app/site.css"), ".a { color: red }")
   const seen: FileChange[] = []
-  stop = watchProject(root, (change) => seen.push(change))
+  const watching = watchProject(root, (change) => seen.push(change))
+  stop = watching.stop
   // The watcher of the system needs a moment before it reports.
   await new Promise((resolve) => setTimeout(resolve, 200))
   const until = async (count: number) => {
@@ -22,7 +23,7 @@ async function project() {
       await new Promise((resolve) => setTimeout(resolve, 20))
     return seen
   }
-  return { root, seen, until }
+  return { root, seen, until, watching }
 }
 
 test("a changed UI file is reported with what came and went", async () => {
@@ -106,7 +107,7 @@ test("packages of the same workspace are watched, others next to them are not", 
   symlinkSync(join(top, "packages/theme"), join(top, "packages/ui/node_modules/@shop/theme"))
 
   const seen: FileChange[] = []
-  stop = watchProject(join(top, "apps/web"), (change) => seen.push(change))
+  stop = watchProject(join(top, "apps/web"), (change) => seen.push(change)).stop
   await new Promise((resolve) => setTimeout(resolve, 200))
   write("packages/unused/Card.tsx", "<b>New</b>")
   write("node_modules/react/index.js", "y")
@@ -147,4 +148,30 @@ test("translations and articles count, settings and notes for developers do not"
     writeFileSync(join(root, file), "{}")
   await new Promise((resolve) => setTimeout(resolve, 300))
   expect(seen).toHaveLength(2)
+})
+
+test("a file is looked at on request, once, and only when it is watched", async () => {
+  const { root, seen, watching } = await project()
+  writeFileSync(join(root, "app/page.tsx"), "<h1>Asked for</h1>")
+  watching.check(join(root, "app/page.tsx"))
+  expect(seen).toHaveLength(1)
+  expect(seen[0]!.added).toContain("t:Asked for")
+  mkdirSync(join(root, "node_modules/x"), { recursive: true })
+  writeFileSync(join(root, "node_modules/x/a.js"), "'a b'")
+  watching.check(join(root, "node_modules/x/a.js"))
+  watching.check(join(tmpdir(), "nothing-here.tsx"))
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  expect(seen).toHaveLength(1)
+})
+
+test("a component whose styles alone changed counts as a stylesheet", async () => {
+  const { root, seen, until } = await project()
+  const file = join(root, "app/Card.vue")
+  writeFileSync(file, "<template><p>Hi you</p></template>\n<style>p { color: red }</style>")
+  await until(1)
+  writeFileSync(file, "<template><p>Hi you</p></template>\n<style>p { color: blue }</style>")
+  await until(2)
+  writeFileSync(file, "<template><p>Hi all</p></template>\n<style>p { color: blue }</style>")
+  await until(3)
+  expect(seen.map(({ kind }) => kind)).toEqual(["markup", "style", "markup"])
 })

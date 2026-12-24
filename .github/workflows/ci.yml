@@ -58,6 +58,8 @@ jobs:
       - run: npx playwright test --project=chromium --shard=${{ matrix.shard }}/4
       - if: matrix.shard == 4
         run: HOTPAINT_VITE=6 npx playwright test vite --project=chromium && HOTPAINT_VITE=7 npx playwright test vite --project=chromium
+      - if: matrix.shard == 3
+        run: HOTPAINT_NEXT=15.3 npx playwright test pages --project=chromium
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

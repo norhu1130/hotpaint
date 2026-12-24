@@ -44,15 +44,18 @@ const clientFiles = (root: string) =>
   )
 
 const routerFolder = (root: string) =>
-  ["", "src/"].find((folder) => existsSync(join(root, folder, "app")))
+  ["", "src/"].find((folder) =>
+    ["app", "pages"].some((router) => existsSync(join(root, folder, router))),
+  )
 
 const next: Framework = {
   title: "Next.js",
   refuse(root, version) {
-    if (Number.parseInt(version, 10) !== 16)
-      return `Found Next.js ${version}; only version 16 is supported.`
-    if (routerFolder(root) === undefined)
-      return "No app or src/app folder found; only the App Router is supported."
+    // The first version that loads instrumentation-client.
+    const [major = 0, minor = 0] = version.split(".").map(Number)
+    if (major !== 16 && !(major === 15 && minor >= 3))
+      return `Found Next.js ${version}; versions 15.3 to 16 are supported.`
+    if (routerFolder(root) === undefined) return "Found no app or pages folder here or in src."
     return null
   },
   wire(root, pkg) {
@@ -106,7 +109,7 @@ const next: Framework = {
   },
   steps: [
     "In the script that starts Next.js, put `hotpaint dev --` before `next dev`.",
-    `Add this to instrumentation-client.ts next to your app folder:\n\n${indented(CLIENT_BLOCK)}\n`,
+    `Add this to instrumentation-client.ts next to your app or pages folder:\n\n${indented(CLIENT_BLOCK)}\n`,
   ],
 }
 
@@ -117,7 +120,8 @@ const vite: Framework = {
   refuse(root, version, pkg) {
     if (!VITE_MAJORS.includes(Number.parseInt(version, 10)))
       return `Found Vite ${version}; only versions ${VITE_MAJORS.join(", ")} are supported.`
-    if (!declares(pkg, "react")) return "With Vite, only React is supported so far."
+    if (!["react", "vue", "svelte"].some((name) => declares(pkg, name)))
+      return "With Vite, React, Vue and Svelte are supported so far."
     if (!existsSync(join(root, "index.html")))
       return "There is no index.html here; frameworks that render on a server with Vite are not supported yet."
     return null

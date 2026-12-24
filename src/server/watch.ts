@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, realpathSync, statSync, watch, type FSWatcher } from "node:fs"
-import { basename, extname, join, relative, sep } from "node:path"
+import { basename, extname, isAbsolute, join, relative, sep } from "node:path"
 import { linkedPackages } from "./packages"
 import { tokenDelta } from "./tokens"
 
@@ -13,6 +13,8 @@ export const MARKUP_EXTENSIONS = new Set([
   ".mdx",
   ".md",
   ".json",
+  ".vue",
+  ".svelte",
 ])
 /** For developers and agents, such as README.md and AGENTS.md. */
 const NOTES = /^[A-Z_-]+\.md$/
@@ -26,8 +28,9 @@ const OUTPUT_FOLDERS = new Set(["dist", "build", "out", "coverage"])
 const MAX_FILE = 512 * 1024
 const MAX_TOTAL = 64 * 1024 * 1024
 const MAX_FILES = 20_000
-/** Editors and formatters write a file in several steps. */
-const SETTLE = 15
+/** A file can be emptied first and written then. The page must not be faster than the notice. */
+const SETTLE = 4
+const REWRITE = 40
 
 /** Null when there is no such file, undefined when its contents are not kept. */
 type Content = string | null | undefined
@@ -40,6 +43,9 @@ export type FileChange = {
   removed: string[]
   added: string[]
 }
+
+/** A component of Vue or Svelte without its styles. */
+const withoutStyles = (source: string) => source.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")
 
 export const kindOf = (file: string): "markup" | "style" | null => {
   if (SETTINGS.test(basename(file)) || NOTES.test(basename(file))) return null
@@ -58,13 +64,19 @@ const ignored = (file: string) => {
   return isHidden(file) || OUTPUT_FOLDERS.has(slash < 0 ? file : file.slice(0, slash))
 }
 
+export type Watch = {
+  /** Look at one file now, for a caller that knows of a change before the watcher does. */
+  check(path: string): void
+  stop(): void
+}
+
 /**
  * Watch the UI files of a project, and of the packages it takes from its own workspace, and
  * report how each change differs from the version before.
  * The contents stay in this process. A file that is too large is still reported, without a
  * difference.
  */
-export function watchProject(root: string, onChange: (change: FileChange) => void): () => void {
+export function watchProject(root: string, onChange: (change: FileChange) => void): Watch {
   root = realpathSync(root)
   const known = new Map<string, Content>()
   let total = 0
@@ -101,13 +113,20 @@ export function watchProject(root: string, onChange: (change: FileChange) => voi
   }
 
   const timers = new Map<string, NodeJS.Timeout>()
-  const check = (path: string) => {
+  const check = (path: string, patient = true) => {
     timers.delete(path)
     const kind = kindOf(path)
     if (!kind) return
     const wasKnown = known.has(path)
     const before = known.get(path)
     const after = read(path)
+    if (after === "" && before && patient) {
+      timers.set(
+        path,
+        setTimeout(() => check(path, false), REWRITE),
+      )
+      return
+    }
     if (before === after && before !== undefined) return
     // Written and deleted again before anybody looked.
     if (!wasKnown && after === null) return
@@ -117,7 +136,17 @@ export function watchProject(root: string, onChange: (change: FileChange) => voi
     const delta = comparable
       ? tokenDelta(before ?? "", after ?? "", /\.mdx?$/i.test(path))
       : { removed: [], added: [] }
-    onChange({ file: relative(root, path).split(sep).join("/"), at: Date.now(), kind, ...delta })
+    const onlyStyles =
+      /\.(vue|svelte)$/i.test(path) &&
+      typeof before === "string" &&
+      typeof after === "string" &&
+      withoutStyles(before) === withoutStyles(after)
+    onChange({
+      file: relative(root, path).split(sep).join("/"),
+      at: Date.now(),
+      kind: onlyStyles ? "style" : kind,
+      ...delta,
+    })
   }
   const watchers: FSWatcher[] = []
   const failed = (error: unknown) => {
@@ -125,7 +154,8 @@ export function watchProject(root: string, onChange: (change: FileChange) => voi
     const reason = error instanceof Error ? error.message : String(error)
     console.warn(`[hotpaint] Some edits will not be shown, files cannot be watched: ${reason}`)
   }
-  for (const top of [root, ...linkedPackages(root)]) {
+  const tops = [root, ...linkedPackages(root)]
+  for (const top of tops) {
     scan(top, "")
     try {
       const watcher = watch(top, { recursive: true }, (_, name) => {
@@ -145,8 +175,25 @@ export function watchProject(root: string, onChange: (change: FileChange) => voi
       failed(error)
     }
   }
-  return () => {
-    for (const watcher of watchers) watcher.close()
-    for (const timer of timers.values()) clearTimeout(timer)
+  return {
+    check(path) {
+      try {
+        path = realpathSync(path)
+      } catch {
+        // Deleted. The watcher tells.
+        return
+      }
+      const watched = tops.some((top) => {
+        const file = relative(top, path).split(sep).join("/")
+        return !file.startsWith("../") && !isAbsolute(file) && !ignored(file)
+      })
+      if (!watched) return
+      clearTimeout(timers.get(path))
+      check(path)
+    },
+    stop() {
+      for (const watcher of watchers) watcher.close()
+      for (const timer of timers.values()) clearTimeout(timer)
+    },
   }
 }

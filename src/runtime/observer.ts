@@ -7,10 +7,11 @@ import {
   type Notice,
   type Owner,
 } from "../shared/protocol"
-import type { Player } from "../overlay/queue"
+import type { Group, Player } from "../overlay/queue"
 import type { MissedOffer } from "../overlay/root"
 import { diffFrames, foldChange, onlyDigitsDiffer } from "./diff"
 import { authorOf, choose, Edits, LATE_WINDOW, MAX_FOCAL, RENDER_WINDOW, type Edit } from "./edits"
+import { matchFrames } from "./matcher"
 import { isMissedEdit, Missed, rebase } from "./missed"
 import { Restless } from "./noise"
 import { hasFiniteAnimation, isExcluded, ownText, Registry, toViewport } from "./snapshot"
@@ -24,6 +25,8 @@ const MAX_SETTLE = 1500
 /** The same without an edit, and the pause after it when the page would not stand still. */
 const IDLE_SETTLE = 200
 const IDLE_PAUSE = 1000
+/** How soon after its cue began an element that is made anew takes the cue over. */
+const REMOUNT = 400
 const SAMPLES = [150, 450, 900, 1800, 3200]
 const USER_WINDOW = 500
 const USER_DOUBT = 1500
@@ -76,6 +79,9 @@ export class Observer {
   private oldTexts = new WeakMap<Node, { text: string; at: number }>()
   /** Style rules as they were before the first open edit. */
   private rulesBefore: Map<string, string> | null = null
+  /** The rules when no edit was open, for an edit that the page shows before it is announced. */
+  private settledRules: Map<string, string> | null = null
+  private stylesChanged = true
   /** Changes that arrived while the tab could not be seen. */
   private backlog: Notice[] = []
   /** Changes that a page learns about after it was loaded. */
@@ -96,6 +102,8 @@ export class Observer {
   private restyled = new Set<Element>()
   /** A page that moves all the time is measured again only then, unless there is an edit. */
   private restUntil = 0
+  /** The cue that began last. */
+  private latest: { at: number; group: Group } | null = null
   private firstMutation = 0
   private lastMutation = 0
   private measuredAt = 0
@@ -446,7 +454,9 @@ export class Observer {
       }
       return
     }
-    this.rulesBefore ??= readRules()
+    // The page can be faster than the notice, by less than a frame most of the time.
+    const early = this.dirty && this.stylesChanged ? this.settledRules : null
+    this.rulesBefore ??= early ?? readRules()
     if (document.visibilityState !== "visible") {
       this.backlog.push(notice)
       this.log(`edit ${notice.seq}: tab is hidden, kept for the return`)
@@ -456,6 +466,7 @@ export class Observer {
     if (this.ready && !this.dirty && !this.settling) this.baseline()
     this.edits.add(notice, now, this.url)
     this.log(`edit ${notice.seq}: ${notice.kind} file changed, owner ${notice.owner ?? "pending"}`)
+    if (this.dirty) this.hurry()
     this.claim()
     this.clearSamples()
     for (const delay of SAMPLES) {
@@ -724,11 +735,13 @@ export class Observer {
         if (target.matches("style")) {
           // Next.js swaps the element of a stylesheet, Vite writes new text into it.
           this.structureChanged = true
+          this.stylesChanged = true
         } else if (target.closest("head")) {
           // Stylesheet swaps are how CSS edits arrive. Titles and scripts are irrelevant.
           if (!nodes.some((node) => node instanceof Element && node.matches("link,style"))) continue
           // New styles can give a plain box a background, which makes it a target.
           this.structureChanged = true
+          this.stylesChanged = true
         } else {
           if (isExcluded(target)) continue
           this.structureChanged = true
@@ -736,6 +749,7 @@ export class Observer {
       } else if (target.closest("head")) {
         if (!target.matches("link,style")) continue
         this.structureChanged = true
+        this.stylesChanged = true
       } else if (isExcluded(target)) continue
       else if (record.type === "attributes") {
         // A custom property reaches what is inside as well.
@@ -750,6 +764,30 @@ export class Observer {
     this.checkRoute()
     this.invalidate("dom")
     this.hurry()
+    const links = records.flatMap(({ type, target, addedNodes }) =>
+      type === "childList" ? [...addedNodes] : [target],
+    )
+    for (const link of new Set(links))
+      if (link instanceof HTMLLinkElement && link.relList.contains("stylesheet")) this.expect(link)
+  }
+
+  /**
+   * A stylesheet that was asked for just now. It applies a frame before its load event, and
+   * nothing in the document changes then, so every frame has to look for it.
+   */
+  private expect(link: HTMLLinkElement) {
+    const { sheet } = link
+    const until = performance.now() + RENDER_WINDOW
+    const look = () => {
+      if (this.disposed || !link.isConnected || performance.now() > until) return
+      if (!link.sheet || link.sheet === sheet) return void requestAnimationFrame(look)
+      this.structureChanged = true
+      this.stylesChanged = true
+      this.invalidate("dom")
+      this.hurry()
+    }
+    // One that came from the cache has been measured already.
+    if (!sheet || link.href !== sheet.href) requestAnimationFrame(look)
   }
 
   /**
@@ -818,6 +856,7 @@ export class Observer {
       )
       this.restUntil = still ? 0 : performance.now() + IDLE_PAUSE
       this.commit(next)
+      this.settleRules()
     } finally {
       this.settling = false
       // Mutations that landed while measuring still need their own quiet window.
@@ -843,6 +882,13 @@ export class Observer {
     } finally {
       resume()
     }
+  }
+
+  /** Reading every rule takes a moment, so it is done only after a stylesheet changed. */
+  private settleRules() {
+    if (!this.stylesChanged || this.dirty || this.edits.open.length > 0) return
+    this.stylesChanged = false
+    this.settledRules = readRules()
   }
 
   private baseline() {
@@ -918,6 +964,7 @@ export class Observer {
       return
     }
 
+    this.rejoin(before, frame, now)
     const found = diffFrames(before, frame)
     const shifts = found.shifts ?? []
     let changes: TargetChange[] = found
@@ -941,6 +988,41 @@ export class Observer {
     this.ring.push({ at: now, changes, counters, shifts })
     if (this.ring.length > RING) this.ring.shift()
     this.claim()
+  }
+
+  /**
+   * Svelte first writes the new styles of a component and then makes its elements anew. The
+   * cue for the styles has just begun by then, on elements that are gone. It starts over on
+   * those that took their place.
+   */
+  private rejoin(before: Frame, frame: Frame, now: number) {
+    const cue = this.latest
+    if (!cue || now - cue.at > REMOUNT) return
+    const { changes, shifts = [], authors } = cue.group
+    if (!changes.some(({ uid }) => before.has(uid) && !this.registry.node(uid))) return
+    const pairs = new Map(matchFrames(before, frame).pairs.map((pair) => [pair.before.uid, pair]))
+    const heir = (uid: string) => pairs.get(uid)?.after.uid ?? uid
+    if (!this.player.retract(new Set(changes.map(({ uid }) => uid)))) return
+    const group: Group = {
+      ...cue.group,
+      changes: changes.map((change) => ({
+        ...change,
+        uid: heir(change.uid),
+        after: pairs.get(change.uid)?.after ?? change.after,
+        actions: change.actions.map((action) => ({ ...action, uid: heir(action.uid) })),
+      })),
+      authors: authors && new Map([...authors].map(([uid, author]) => [heir(uid), author])),
+      shifts: shifts.map((shift) => ({
+        ...shift,
+        uid: heir(shift.uid),
+        ancestor: shift.ancestor && heir(shift.ancestor),
+      })),
+    }
+    for (const { uid } of group.changes) this.presented.set(uid, now)
+    // A second remount counts from the same moment, so this cannot go on forever.
+    this.latest = { at: cue.at, group }
+    this.log("the elements of the cue were made anew: it starts over on the new ones")
+    this.player.play(group)
   }
 
   /**
@@ -1037,13 +1119,9 @@ export class Observer {
         `shown: ${choice.changes.length} of ${choice.total} places, ${choice.level}` +
           `${label ? "" : ", unnamed"}${brief ? ", still" : ""}`,
       )
-      this.player.play({
-        changes: choice.changes,
-        label,
-        authors,
-        brief,
-        shifts: revision.shifts,
-      })
+      const group = { changes: choice.changes, label, authors, brief, shifts: revision.shifts }
+      this.latest = { at: now, group }
+      this.player.play(group)
     }
     this.ring = this.ring.filter(({ changes }) => changes.length > 0)
   }
@@ -1064,6 +1142,7 @@ export class Observer {
         }
         if (this.edits.open.length === 0) {
           this.rulesBefore = null
+          this.settleRules()
           this.claim()
         }
         this.scheduleExpiry()
