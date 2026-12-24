@@ -18,7 +18,7 @@ export type MissedEdit = {
   /** Only the place is known and not the look before, so there is nothing to replay. */
   still?: boolean
 }
-export type MissedCount = { certain: number; unsure: number }
+type MissedCount = { certain: number; unsure: number }
 
 const has = (change: TargetChange, kind: "appear" | "leave") =>
   change.actions.some((action) => action.kind === kind)

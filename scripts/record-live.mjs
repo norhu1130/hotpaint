@@ -11,11 +11,11 @@
  */
 import { chromium } from "@playwright/test"
 import { spawn, spawnSync } from "node:child_process"
-import { cpSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync, existsSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, watch, writeFileSync, existsSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
-import { join, relative, resolve } from "node:path"
+import { join, relative } from "node:path"
+import { connect, pack, prepare, repo, resetPages, startDev } from "./playground.mjs"
 
-const repo = resolve(import.meta.dirname, "..")
 const work = join(tmpdir(), "hotpaint-record")
 const app = join(work, "app")
 const out = join(repo, "tests/traces")
@@ -95,26 +95,11 @@ const tasks = [...TASKS, ...(check ? PUSHING : [])].filter(
   (task) => wanted.length === 0 || wanted.includes(task.id),
 )
 
-function sh(command, args, cwd) {
-  const result = spawnSync(command, args, { cwd, encoding: "utf8" })
-  if (result.status !== 0) throw new Error(`${command} failed\n${result.stdout}${result.stderr}`)
-  return result.stdout
-}
-const copyApp = () =>
-  cpSync(join(repo, "playground/next-app/app"), join(app, "app"), { recursive: true, force: true })
-
 rmSync(work, { recursive: true, force: true })
-mkdirSync(work, { recursive: true })
 mkdirSync(out, { recursive: true })
-sh("npm", ["pack", "--pack-destination", work], repo)
-const { version } = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))
-const tarball = join(work, `hotpaint-${version}.tgz`)
-cpSync(join(repo, "playground/next-app"), app, {
-  recursive: true,
-  filter: (path) => !/\/(node_modules|\.next)$/.test(path),
-})
-sh("npm", ["install"], app)
-sh("npm", ["exec", "--yes", "--package", tarball, "--", "hotpaint", "init", "--from", tarball], app)
+const tarball = pack(work)
+prepare(app)
+connect(app, tarball)
 
 // A second hook, for the recording only: the raw payload of every event.
 writeFileSync(
@@ -130,20 +115,7 @@ for (const event of ["PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPro
   })
 writeFileSync(settingsPath, JSON.stringify(settings, null, 2))
 
-const cli = join(app, "node_modules/hotpaint/dist/cli.cjs")
-const dev = spawn(process.execPath, [cli, "dev", "--", "next", "dev", "-p", "0"], { cwd: app })
-const devClosed = new Promise((done) => dev.once("close", done))
-const url = await new Promise((found, failed) => {
-  let text = ""
-  const read = (chunk) => {
-    text += chunk
-    const match = /Local:\s+(http:\S+)/.exec(text)
-    if (match && text.includes("Ready")) found(match[1])
-  }
-  dev.stdout.on("data", read)
-  dev.stderr.on("data", read)
-  void devClosed.then(() => failed(new Error(text)))
-})
+const { dev, url, closed: devClosed } = await startDev(app)
 
 // File contents as they change, which no hook reports for a shell command.
 const known = new Map()
@@ -212,7 +184,7 @@ function pushed(samples) {
 const summary = []
 try {
   for (const task of tasks) {
-    copyApp()
+    resetPages(app)
     await page.goto(url + task.route)
     await page.locator("hotpaint-overlay .chip", { hasText: "Connected" }).waitFor()
     await page.waitForTimeout(2500)

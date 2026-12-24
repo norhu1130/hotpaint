@@ -3,6 +3,7 @@ import { diffFrames } from "../runtime/diff"
 import { MAX_FOCAL } from "../runtime/edits"
 import { noiseKeys } from "../runtime/noise"
 import {
+  actionOf,
   PAGE_UID,
   type Frame,
   type Snapshot,
@@ -90,17 +91,17 @@ const cut = (text: string) =>
 
 /** One change in words, for the list next to the pictures. */
 export function describe(change: TargetChange): string {
-  const text = change.actions.find((action) => action.kind === "text")
-  if (text?.kind === "text") {
+  const text = actionOf(change, "text")
+  if (text) {
     if (text.before === "") return `Text added: “${cut(text.after)}”`
     if (text.after === "") return `Text removed: “${cut(text.before)}”`
     return `“${cut(text.before)}” → “${cut(text.after)}”`
   }
-  const inside = change.actions.flatMap((action) => (action.kind === "leave" ? action.inside : []))
+  const inside = actionOf(change, "leave")?.inside ?? []
   const own = change.after.text || inside.find((item) => item.text !== "")?.text
   const name = change.uid === PAGE_UID ? "Page" : `<${change.after.tag}>`
   const parts = [
-    ...(change.actions.some((action) => action.kind === "move") ? ["moved"] : []),
+    ...(actionOf(change, "move") ? ["moved"] : []),
     ...change.actions.flatMap((action) =>
       action.kind === "text" || action.kind === "move" ? [] : inWords(change, action),
     ),
@@ -121,10 +122,9 @@ function inWords(change: TargetChange, action: VisualAction): string {
  * as the padding of all cards, is one step.
  */
 export function stepsOf(changes: TargetChange[], height: number): Step[] {
-  const place = ({ uid, actions, after }: TargetChange) => {
-    if (uid === PAGE_UID) return { x: 0, y: -1 }
-    const leave = actions.find((action) => action.kind === "leave")
-    return leave?.kind === "leave" ? leave.rect : after.rect
+  const place = (change: TargetChange) => {
+    if (change.uid === PAGE_UID) return { x: 0, y: -1 }
+    return (actionOf(change, "leave") ?? change.after).rect
   }
   const sorted = [...changes].sort((a, b) => {
     const [p, q] = [place(a), place(b)]

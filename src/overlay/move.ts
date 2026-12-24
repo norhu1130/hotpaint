@@ -2,7 +2,7 @@ import { toViewport } from "../runtime/snapshot"
 import type { TargetChange } from "../runtime/types"
 import { boxFacsimile, maskFor, surfaceOf } from "./facsimile"
 import type { Stage } from "./root"
-import { EASE, type Clock } from "./timing"
+import { EASE, SLOW_ACT, SLOW_REACH, type Clock } from "./timing"
 import type { Travel } from "./travel"
 
 export const MOVE_DURATION = 1100
@@ -42,13 +42,13 @@ export async function playMove(
   }
 
   const middle = (rect: typeof to) => [rect.x + rect.width / 2, rect.y + rect.height / 2] as const
-  await stage.cursor.moveTo(...middle(start), 300, clock)
+  await stage.cursor.moveTo(...middle(start), SLOW_REACH, clock)
   stage.selection.show(start, true)
   await stage.cursor.press(clock)
   await Promise.all([
-    travel?.run(clock, 500, EASE),
-    stage.cursor.moveTo(...middle(to), 500, clock),
-    stage.selection.moveTo(start, to, 500, clock),
+    travel?.run(clock, SLOW_ACT, EASE),
+    stage.cursor.moveTo(...middle(to), SLOW_ACT, clock),
+    stage.selection.moveTo(start, to, SLOW_ACT, clock),
     proxy &&
       clock.animate(
         proxy,
@@ -56,7 +56,7 @@ export async function playMove(
           { transform: shift, backgroundColor: old.backgroundColor, color: old.color },
           { transform: "none", backgroundColor: final.backgroundColor, color: final.color },
         ],
-        500,
+        SLOW_ACT,
       ),
   ])
   stage.proxies.replaceChildren()

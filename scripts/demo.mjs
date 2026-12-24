@@ -7,14 +7,13 @@
  * session is involved, so this shows the cues and proves nothing about a real session:
  * `node scripts/record-live.mjs --check` does that.
  */
-import { spawn, spawnSync } from "node:child_process"
-import { randomUUID } from "node:crypto"
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { spawn } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
+import { connect, editAs, pack, prepare, resetPages, startDev } from "./playground.mjs"
 
-const repo = resolve(import.meta.dirname, "..")
 const work = join(tmpdir(), "hotpaint-demo")
 const app = join(work, "app")
 const HERO = "app/Hero.tsx"
@@ -175,43 +174,13 @@ const STEPS = [
   },
 ]
 
-function sh(command, args, cwd) {
-  const result = spawnSync(command, args, { cwd, encoding: "utf8" })
-  if (result.status !== 0) throw new Error(`${command} failed\n${result.stdout}${result.stderr}`)
-}
-
 console.log("Preparing the demo app. The first run installs packages and takes a minute.")
-mkdirSync(work, { recursive: true })
-sh("npm", ["pack", "--pack-destination", work], repo)
-const { version } = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))
-const tarball = join(work, `hotpaint-${version}.tgz`)
-if (!existsSync(join(app, "node_modules/next"))) {
-  rmSync(app, { recursive: true, force: true })
-  cpSync(join(repo, "playground/next-app"), app, {
-    recursive: true,
-    filter: (path) => !/\/(node_modules|\.next)$/.test(path),
-  })
-  sh("npm", ["install"], app)
-}
-// Always the untouched pages and the current build: `init` leaves an installed package alone.
-cpSync(join(repo, "playground/next-app/app"), join(app, "app"), { recursive: true, force: true })
-sh("npm", ["install", "--save-dev", tarball], app)
-sh("npm", ["exec", "--", "hotpaint", "init", "--from", tarball], app)
-
-const cli = join(app, "node_modules/hotpaint/dist/cli.cjs")
-const dev = spawn(process.execPath, [cli, "dev", "--", "next", "dev", "-p", "0"], { cwd: app })
-const url = await new Promise((found, failed) => {
-  let text = ""
-  const read = (chunk) => {
-    text += chunk
-    const match = /Local:\s+(http:\S+)/.exec(text)
-    if (match && text.includes("Ready")) found(match[1])
-  }
-  dev.stdout.on("data", read)
-  dev.stderr.on("data", read)
-  dev.once("close", () => failed(new Error(text)))
-})
-// Compile both pages before anyone clicks.
+const tarball = pack(work)
+prepare(app)
+resetPages(app)
+connect(app, tarball)
+const { dev, url } = await startDev(app)
+// Compile the pages before anyone clicks.
 for (const route of ["/", "/recipes", "/live", "/list"]) await fetch(url + route)
 
 const AGENTS = {
@@ -221,40 +190,13 @@ const AGENTS = {
   gemini: "Gemini",
   opencode: "OpenCode",
 }
-const hook = (agent, phase, id, file) =>
-  new Promise((done) => {
-    const child = spawn(
-      process.execPath,
-      [join(app, "node_modules/hotpaint/dist/hook.cjs"), agent],
-      {
-        cwd: app,
-        env: { ...process.env, CLAUDE_PROJECT_DIR: app },
-        stdio: ["pipe", "ignore", "ignore"],
-      },
-    )
-    child.stdin.end(
-      JSON.stringify({
-        session_id: "demo",
-        cwd: app,
-        hook_event_name: phase,
-        tool_name: "Edit",
-        tool_use_id: id,
-        tool_input: { file_path: join(app, file) },
-      }),
-    )
-    child.once("close", done)
-  })
-
 async function run(step, agent) {
   const path = join(app, step.file)
   const text = readFileSync(path, "utf8")
   // The second version may contain the first, so it is looked for first.
   const [from, to] = text.includes(step.b) ? [step.b, step.a] : [step.a, step.b]
   if (!text.includes(from)) return false
-  const id = randomUUID()
-  await hook(agent, "PreToolUse", id, step.file)
-  writeFileSync(path, text.replace(from, to))
-  await hook(agent, "PostToolUse", id, step.file)
+  await editAs(agent, app, step.file, text.replace(from, to))
   return true
 }
 
@@ -330,10 +272,7 @@ const server = createServer(async (request, response) => {
   const { pathname, searchParams } = new URL(request.url, "http://localhost")
   if (request.method === "POST" && pathname === "/reset") {
     // The developer's own save: Hotpaint stays silent for it.
-    cpSync(join(repo, "playground/next-app/app"), join(app, "app"), {
-      recursive: true,
-      force: true,
-    })
+    resetPages(app)
     response.writeHead(204).end()
   } else if (request.method === "POST" && pathname === "/run") {
     const step = STEPS.find((candidate) => candidate.id === searchParams.get("id"))

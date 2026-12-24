@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import { basename, join } from "node:path"
+import { CLAUDE } from "./agents"
 import {
   addClientBlock,
   addHooks,
@@ -9,7 +10,6 @@ import {
   upgradeClientBlock,
   type Removal,
 } from "./managed"
-import { CLAUDE } from "./agents"
 import type { Manifest } from "./manifest"
 import { findPackage, parseNextDev, readText, type PackageJson } from "./project"
 import { addVitePlugin, hasVitePlugin, isViteReady, removeVitePlugin, viteConfigs } from "./vite"
@@ -18,7 +18,7 @@ export const WRAPPER = "hotpaint dev -- "
 
 export type Edit = { file: string; before: string | null; after: string }
 /** What has to change for the page to load Hotpaint, or why that cannot be done. */
-export type Wiring =
+type Wiring =
   | { edits: Edit[]; script: Manifest["script"] | null; client: Manifest["client"] | null }
   | { problem: string }
 

@@ -1,14 +1,15 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
+import { messageOf } from "../shared/errors"
 import { CLAUDE, pickAgents, TARGETS, titleOf, usedAgents, type Target } from "./agents"
 import { askAgents, askToApply, canAsk } from "./ask"
 import { appOf, stepsOf, type Edit, type Framework } from "./frameworks"
 import { hookFile, hookState, missingHookKeys, parseSettings, setDevScript } from "./managed"
 import { deleteManifest, readManifest, writeManifest, type Manifest } from "./manifest"
 import { commandsOf, findManager, install, uninstall, type Manager } from "./packages"
-import { readPackage, readText, UserError, writeText, type PackageJson } from "./project"
+import { parentsOf, readPackage, readText, UserError, writeText, type PackageJson } from "./project"
 
-export type InitOptions = {
+type InitOptions = {
   dryRun: boolean
   from: string
   /** Names separated by commas, or `all`. Without it, the agents that are in use. */
@@ -79,12 +80,8 @@ function plan(root: string, targets: Target[], manager: Manager) {
 }
 
 /** Folders on the way to a file that do not exist yet, the deepest first. */
-function missingFolders(root: string, file: string): string[] {
-  const folders: string[] = []
-  for (let folder = dirname(file); folder !== "."; folder = dirname(folder))
-    if (!existsSync(join(root, folder))) folders.push(folder)
-  return folders
-}
+const missingFolders = (root: string, file: string) =>
+  parentsOf(file).filter((folder) => !existsSync(join(root, folder)))
 
 export function hooksDisabled(root: string): boolean {
   return [CLAUDE.file, ".claude/settings.json"].some(
@@ -109,47 +106,35 @@ function printDiff({ file, before, after }: Edit) {
   for (const gone of old.slice(at)) if (gone) console.log(`  - ${gone}`)
 }
 
-/** Returns false when the user decided against it. */
-export async function init(root: string, options: InitOptions): Promise<boolean> {
-  const picked = options.agents === undefined ? null : pickAgents(options.agents)
-  if (picked && "unknown" in picked)
-    throw new UserError(
-      `Unknown agent: ${picked.unknown || "(none)"}. Use all, or any of ` +
-        `${TARGETS.map(({ id }) => id).join(", ")}. Start other agents with \`hotpaint run --\`.`,
-    )
-  readPackage(root)
-  const manager = managerOf(root)
-  const say = commandsOf(manager.name)
-  const asking = !options.yes && !options.dryRun && canAsk()
-  const cancelled = () => {
-    console.log("Nothing was changed.")
-    return false
-  }
+/** The agents named with `--agents`, or null when nobody named any. */
+function namedAgents(list: string | undefined): Target[] | null {
+  if (list === undefined) return null
+  const picked = pickAgents(list)
+  if ("targets" in picked) return picked.targets
+  throw new UserError(
+    `Unknown agent: ${picked.unknown || "(none)"}. Use all, or any of ` +
+      `${TARGETS.map(({ id }) => id).join(", ")}. Start other agents with \`hotpaint run --\`.`,
+  )
+}
 
-  let targets = picked?.targets ?? usedAgents(root)
-  if (asking && !picked) {
-    // An app that is not supported is refused before any question.
-    plan(root, targets, manager)
-    const isSetUp = (target: Target) =>
-      ["ready", "outdated"].includes(hookState(target, readText(join(root, target.file))))
-    const connected = TARGETS.filter(isSetUp)
-    const offered = TARGETS.filter((target) => !connected.includes(target))
-    if (connected.length > 0) console.log(`Already connected: ${connected.map(titleOf).join(", ")}`)
-    // On a second run, the ones that were left out before are not suggested again.
-    const suggested = connected.length > 0 ? [] : targets
-    const chosen = offered.length > 0 ? await askAgents(offered, suggested) : []
-    if (!chosen) return cancelled()
-    targets = [...connected, ...chosen]
-  }
-  const { pkg, edits, manifest, script, ready, skipped, disabled } = plan(root, targets, manager)
-  const missing = dependencyOf(pkg) === undefined
+/** Ask which agents to connect. Those that are connected stay. Null when the user stops. */
+async function askForAgents(root: string, used: Target[]): Promise<Target[] | null> {
+  const isSetUp = (target: Target) =>
+    ["ready", "outdated"].includes(hookState(target, readText(join(root, target.file))))
+  const connected = TARGETS.filter(isSetUp)
+  const offered = TARGETS.filter((target) => !connected.includes(target))
+  if (connected.length > 0) console.log(`Already connected: ${connected.map(titleOf).join(", ")}`)
+  // On a second run, the ones that were left out before are not suggested again.
+  const suggested = connected.length > 0 ? [] : used
+  const chosen = offered.length > 0 ? await askAgents(offered, suggested) : []
+  return chosen && [...connected, ...chosen]
+}
 
-  if (!missing && !script && edits.length === 0) {
-    console.log("Hotpaint is already set up. Nothing to change.")
-    for (const line of skipped) console.log(line)
-    return true
-  }
-  if (missing) console.log(`install ${options.from} as a dev dependency with ${manager.name}`)
+type Plan = ReturnType<typeof plan>
+
+/** Tell what is going to change. At a question, new hook files are only named. */
+function printPlan({ edits, script, ready }: Plan, first: string | null, asking: boolean) {
+  if (first) console.log(first)
   if (script) {
     console.log("\nupdate package.json")
     console.log(`  - "dev": "${script.previous}"`)
@@ -160,34 +145,58 @@ export async function init(root: string, options: InitOptions): Promise<boolean>
     before === null && ready.some((target) => target.file === file)
   const brief = asking ? edits.filter(isNewHooks) : []
   for (const edit of edits) if (!brief.includes(edit)) printDiff(edit)
-  if (brief.length > 0) {
-    console.log("\ncreate the hooks of your agents (--dry-run shows their contents)")
-    for (const { file } of brief) console.log(`  + ${file}`)
-  }
-  if (options.dryRun) {
-    console.log("\nDry run. Nothing was changed.")
-    return true
-  }
-  if (asking) {
-    console.log()
-    if (!(await askToApply())) return cancelled()
-  }
+  if (brief.length === 0) return
+  console.log("\ncreate the hooks of your agents (--dry-run shows their contents)")
+  for (const { file } of brief) console.log(`  + ${file}`)
+}
 
-  const touched = [
-    ...["package.json", ...edits.map((edit) => edit.file)].map((file) => join(root, file)),
-    ...(missing ? manager.files : []),
-  ]
+/**
+ * Remember the files and folders as they are. The function that is returned puts them back
+ * and names what it could not.
+ */
+function snapshot(root: string, files: string[], edits: Edit[]): () => string[] {
   // As bytes, because one of the lockfiles is not text.
   const originals = new Map(
-    touched.map((file) => [file, existsSync(file) ? readFileSync(file) : null]),
+    files.map((file) => [file, existsSync(file) ? readFileSync(file) : null]),
   )
   const hadManifest = readManifest(root)
   const madeFolders = edits.flatMap(({ file }) => missingFolders(root, file))
+  return () => {
+    const failed: string[] = []
+    const attempt = attemptOr(failed)
+    for (const [file, bytes] of originals)
+      attempt(relative(root, file), () => {
+        if (bytes === null) rmSync(file, { force: true })
+        else if (!existsSync(file) || !readFileSync(file).equals(bytes)) writeText(file, bytes)
+      })
+    for (const folder of madeFolders)
+      attempt(folder, () => rmSync(join(root, folder), { recursive: true, force: true }))
+    attempt(".hotpaint", () =>
+      hadManifest ? writeManifest(root, hadManifest) : deleteManifest(root),
+    )
+    return failed
+  }
+}
+
+/** Runs steps of which each has to be tried, and collects the names of those that fail. */
+const attemptOr = (failed: string[]) => (label: string, action: () => void) => {
+  try {
+    action()
+  } catch {
+    failed.push(label)
+  }
+}
+
+/** Install and write everything, or nothing. */
+function apply(root: string, planned: Plan, manager: Manager, source: string | null) {
+  const { edits, manifest, script } = planned
+  const own = ["package.json", ...edits.map((edit) => edit.file)].map((file) => join(root, file))
+  const restore = snapshot(root, [...own, ...(source ? manager.files : [])], edits)
   let installed = false
   try {
-    if (missing) {
+    if (source) {
       console.log(`\nInstalling with ${manager.name} ...`)
-      const result = install(root, manager, options.from)
+      const result = install(root, manager, source)
       if (!result.ok) throw new UserError(`The install failed.\n${result.output}`)
       installed = true
       manifest.dependency = { spec: dependencyOf(readPackage(root)) ?? "" }
@@ -204,38 +213,63 @@ export async function init(root: string, options: InitOptions): Promise<boolean>
     }
   } catch (error) {
     const failed: string[] = []
-    const attempt = (label: string, action: () => void) => {
-      try {
-        action()
-      } catch {
-        failed.push(label)
-      }
-    }
-    if (installed) attempt("node_modules/hotpaint", () => void uninstall(root, manager))
-    for (const [file, bytes] of originals)
-      attempt(relative(root, file), () => {
-        if (bytes === null) rmSync(file, { force: true })
-        else if (!existsSync(file) || !readFileSync(file).equals(bytes)) writeText(file, bytes)
-      })
-    for (const folder of madeFolders)
-      attempt(folder, () => rmSync(join(root, folder), { recursive: true, force: true }))
-    attempt(".hotpaint", () =>
-      hadManifest ? writeManifest(root, hadManifest) : deleteManifest(root),
-    )
-    const reason = error instanceof Error ? error.message : String(error)
+    if (installed) attemptOr(failed)("node_modules/hotpaint", () => void uninstall(root, manager))
+    failed.push(...restore())
+    const reason = messageOf(error)
     throw new UserError(
       failed.length === 0
         ? `${reason}\nAll changes were rolled back.`
         : `${reason}\nRollback was incomplete. Check these by hand: ${failed.join(", ")}`,
     )
   }
+}
+
+/** Returns false when the user decided against it. */
+export async function init(root: string, options: InitOptions): Promise<boolean> {
+  const named = namedAgents(options.agents)
+  readPackage(root)
+  const manager = managerOf(root)
+  const say = commandsOf(manager.name)
+  const asking = !options.yes && !options.dryRun && canAsk()
+  const cancelled = () => {
+    console.log("Nothing was changed.")
+    return false
+  }
+
+  let targets = named ?? usedAgents(root)
+  if (asking && !named) {
+    // An app that is not supported is refused before any question.
+    plan(root, targets, manager)
+    const chosen = await askForAgents(root, targets)
+    if (!chosen) return cancelled()
+    targets = chosen
+  }
+  const planned = plan(root, targets, manager)
+  const { ready, skipped } = planned
+  const missing = dependencyOf(planned.pkg) === undefined
+  if (!missing && !planned.script && planned.edits.length === 0) {
+    console.log("Hotpaint is already set up. Nothing to change.")
+    for (const line of skipped) console.log(line)
+    return true
+  }
+  const toInstall = `install ${options.from} as a dev dependency with ${manager.name}`
+  printPlan(planned, missing ? toInstall : null, asking)
+  if (options.dryRun) {
+    console.log("\nDry run. Nothing was changed.")
+    return true
+  }
+  if (asking) {
+    console.log()
+    if (!(await askToApply())) return cancelled()
+  }
+  apply(root, planned, manager, missing ? options.from : null)
 
   console.log(`\nConnected agents: ${ready.map(titleOf).join(", ")}`)
   for (const line of [...skipped, ...ready.flatMap(({ note }) => note ?? [])])
     console.log(`- ${line}`)
   console.log(`\nDone. Start your app with \`${say.dev}\`.`)
   console.log(`If a cue does not show up, \`${say.hotpaint} doctor\` tells why.`)
-  if (disabled)
+  if (planned.disabled)
     console.log(
       "Claude Code hooks are turned off in this project (disableAllHooks), so edits stay unnamed.",
     )

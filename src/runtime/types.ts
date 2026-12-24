@@ -90,7 +90,7 @@ export const STANDBACK_PROPERTIES = [
 /** Separates joined values. It cannot occur in a computed value. */
 export const JOIN = "\u0001"
 
-export type Family = "morph" | "restyle" | "spacing" | "transform" | "sweep" | "standback"
+type Family = "morph" | "restyle" | "spacing" | "transform" | "sweep" | "standback"
 
 const FAMILIES = new Map<StyleName, Family>([
   ...MORPH_NAMES.map((name) => [name, "morph"] as const),
@@ -151,6 +151,14 @@ export type TargetChange = {
   after: Snapshot
   actions: VisualAction[]
 }
+
+type ActionOf<Kind extends VisualAction["kind"]> = Extract<VisualAction, { kind: Kind }>
+
+export const actionsOf = <Kind extends VisualAction["kind"]>(change: TargetChange, kind: Kind) =>
+  change.actions.filter((action): action is ActionOf<Kind> => action.kind === kind)
+
+export const actionOf = <Kind extends VisualAction["kind"]>(change: TargetChange, kind: Kind) =>
+  change.actions.find((action): action is ActionOf<Kind> => action.kind === kind)
 
 /**
  * An element that stands somewhere else than before, or has another size, by this much.

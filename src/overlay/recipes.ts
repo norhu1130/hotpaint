@@ -1,22 +1,13 @@
+import { centerOf, px } from "../runtime/css"
 import { REFLOW_MAX } from "../runtime/diff"
 import { toViewport } from "../runtime/snapshot"
-import { JOIN, type Rect, type StyleName, type TargetChange } from "../runtime/types"
+import { actionOf, JOIN, type Rect, type StyleName, type TargetChange } from "../runtime/types"
+import { boxFrame, place } from "./box"
 import { ghostOf, measureText } from "./facsimile"
-import { place, type Stage } from "./root"
-import { EASE, type Clock } from "./timing"
+import type { Stage } from "./root"
+import { ACT, EASE, EASE_BOTH, FADE, REACH, type Clock } from "./timing"
 import type { Travel } from "./travel"
 import { cover } from "./typing"
-
-const EASE_BOTH = "ease-in-out"
-const center = (rect: Rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 })
-const px = (value: string | undefined) => Number.parseFloat(value ?? "") || 0
-
-const frame = (rect: Rect): Keyframe => ({
-  left: `${rect.x}px`,
-  top: `${rect.y}px`,
-  width: `${rect.width}px`,
-  height: `${rect.height}px`,
-})
 
 function guide(stage: Stage, className: string, rect: Rect): HTMLElement {
   const element = document.createElement("div")
@@ -65,11 +56,16 @@ export async function playLive(
   const from = startOf(target, change, travel)
   const to = toViewport(change.after.rect)
   const focus = measureText(target)?.glyphs ?? to
-  await stage.cursor.moveTo(focus.x + focus.width * 0.75, focus.y + focus.height * 0.7, 250, clock)
+  await stage.cursor.moveTo(
+    focus.x + focus.width * 0.75,
+    focus.y + focus.height * 0.7,
+    REACH,
+    clock,
+  )
   stage.selection.show(from)
   await Promise.all([
-    travel.run(clock, 400, EASE_BOTH),
-    stage.selection.moveTo(from, to, 400, clock, EASE_BOTH),
+    travel.run(clock, ACT, EASE_BOTH),
+    stage.selection.moveTo(from, to, ACT, clock, EASE_BOTH),
   ])
   await stage.selection.fade(clock)
 }
@@ -78,8 +74,8 @@ export async function playLive(
 export async function playAppear(stage: Stage, target: Element, clock: Clock, travel?: Travel) {
   const box = target.getBoundingClientRect()
   // A block can be much wider than its text. Point at what people look at.
-  const middle = center(measureText(target)?.glyphs ?? box)
-  await stage.cursor.moveTo(middle.x, middle.y, 250, clock)
+  const middle = centerOf(measureText(target)?.glyphs ?? box)
+  await stage.cursor.moveTo(middle.x, middle.y, REACH, clock)
   stage.selection.show(box, true)
   await Promise.all([
     // What stood here makes room first. The element comes into view once the place is free.
@@ -104,8 +100,8 @@ export async function playAppear(stage: Stage, target: Element, clock: Clock, tr
  * away. No pointer travels.
  */
 export async function playLeave(stage: Stage, change: TargetChange, clock: Clock, still: boolean) {
-  const leave = change.actions.find((action) => action.kind === "leave")
-  if (leave?.kind !== "leave") return
+  const leave = actionOf(change, "leave")
+  if (!leave) return
   const rect = toViewport(leave.rect)
   const ghost = still ? null : ghostOf([change.before, ...leave.inside])
   if (ghost) stage.proxies.append(ghost)
@@ -132,16 +128,16 @@ export async function playPage(stage: Stage, clock: Clock, travel?: Travel) {
   stage.cursor.label(16, 44)
   await Promise.all([
     travel?.run(clock, 550, EASE_BOTH),
-    clock.animate(edge, [{ opacity: 0 }, { opacity: 1 }], 150).then(() => clock.wait(400)),
+    clock.animate(edge, [{ opacity: 0 }, { opacity: 1 }], 150).then(() => clock.wait(ACT)),
   ])
-  await clock.animate(edge, [{ opacity: 1 }, { opacity: 0 }], 150, "ease-out")
+  await clock.animate(edge, [{ opacity: 1 }, { opacity: 0 }], FADE, "ease-out")
 }
 
 /** Shows where a change is without pretending to know the old look. */
 export async function playSweep(stage: Stage, target: Element, clock: Clock) {
   const box = target.getBoundingClientRect()
   const y = box.top + box.height / 2
-  await stage.cursor.moveTo(box.left, y, 250, clock)
+  await stage.cursor.moveTo(box.left, y, REACH, clock)
   stage.selection.show(box)
   const line = { x: box.left, y: box.top, width: 2, height: box.height }
   const trail = guide(stage, "trail", { ...line, width: 0 })
@@ -150,11 +146,11 @@ export async function playSweep(stage: Stage, target: Element, clock: Clock) {
     clock.animate(
       scan,
       [{ transform: "translateX(0)" }, { transform: `translateX(${box.width - 2}px)` }],
-      400,
+      ACT,
       EASE_BOTH,
     ),
-    clock.animate(trail, [{ width: "0px" }, { width: `${box.width}px` }], 400, EASE_BOTH),
-    stage.cursor.moveTo(box.right, y, 400, clock, EASE_BOTH),
+    clock.animate(trail, [{ width: "0px" }, { width: `${box.width}px` }], ACT, EASE_BOTH),
+    stage.cursor.moveTo(box.right, y, ACT, clock, EASE_BOTH),
   ])
   scan.remove()
   trail.remove()
@@ -169,9 +165,9 @@ export async function playResize(
   clock: Clock,
   travel?: Travel,
 ) {
-  const resize = change.actions.find((action) => action.kind === "resize")
+  const resize = actionOf(change, "resize")
   const from = startOf(target, change, travel)
-  const to = toViewport(resize?.kind === "resize" ? resize.to : change.after.rect)
+  const to = toViewport(resize ? resize.to : change.after.rect)
   const delta = {
     left: to.x - from.x,
     right: to.x + to.width - (from.x + from.width),
@@ -187,13 +183,13 @@ export async function playResize(
       wide ? rect.x + (atLeft ? 0 : rect.width) : rect.x + rect.width / 2,
       tall ? rect.y + (atTop ? 0 : rect.height) : rect.y + rect.height / 2,
     ] as const
-  await stage.cursor.moveTo(...handle(from), 250, clock)
+  await stage.cursor.moveTo(...handle(from), REACH, clock)
   stage.selection.show(from)
   await stage.cursor.press(clock)
   await Promise.all([
-    travel?.run(clock, 400, EASE),
-    stage.cursor.moveTo(...handle(to), 400, clock),
-    stage.selection.moveTo(from, to, 400, clock),
+    travel?.run(clock, ACT, EASE),
+    stage.cursor.moveTo(...handle(to), ACT, clock),
+    stage.selection.moveTo(from, to, ACT, clock),
   ])
   await stage.selection.fade(clock)
 }
@@ -362,20 +358,20 @@ export async function playSpacing(
   const first = bands[0]
   if (!first) return along(playSweep(stage, target, clock), travel, clock, 250, EASE_BOTH)
 
-  await stage.cursor.moveTo(...first.grip(first.from), 250, clock)
+  await stage.cursor.moveTo(...first.grip(first.from), REACH, clock)
   stage.selection.show(boxes.from)
   const drawn = bands.map((band) => guide(stage, "band", band.to))
   await Promise.all([
-    travel?.run(clock, 400, EASE_BOTH),
-    stage.selection.moveTo(boxes.from, box, 400, clock, EASE_BOTH),
-    stage.cursor.moveTo(...first.grip(first.to), 400, clock, EASE_BOTH),
+    travel?.run(clock, ACT, EASE_BOTH),
+    stage.selection.moveTo(boxes.from, box, ACT, clock, EASE_BOTH),
+    stage.cursor.moveTo(...first.grip(first.to), ACT, clock, EASE_BOTH),
     ...bands.map((band, i) =>
-      clock.animate(drawn[i]!, [frame(band.from), frame(band.to)], 400, EASE_BOTH),
+      clock.animate(drawn[i]!, [boxFrame(band.from), boxFrame(band.to)], ACT, EASE_BOTH),
     ),
   ])
   await Promise.all([
     stage.selection.fade(clock),
-    ...drawn.map((band) => clock.animate(band, [{ opacity: 1 }, { opacity: 0 }], 150, "ease-out")),
+    ...drawn.map((band) => clock.animate(band, [{ opacity: 1 }, { opacity: 0 }], FADE, "ease-out")),
   ])
 }
 
@@ -390,25 +386,27 @@ export async function playReflow(
   clock: Clock,
   travel?: Travel,
 ) {
-  const reflow = change.actions.find((action) => action.kind === "reflow")
+  const reflow = actionOf(change, "reflow")
   const container = target.parentElement
-  if (reflow?.kind !== "reflow" || !container)
+  if (!reflow || !container)
     return along(playSweep(stage, target, clock), travel, clock, 250, EASE_BOTH)
   const box = container.getBoundingClientRect()
-  await stage.cursor.moveTo(box.left + 12, box.top + 12, 250, clock)
+  await stage.cursor.moveTo(box.left + 12, box.top + 12, REACH, clock)
   stage.selection.show(box)
   const items = reflow.items
     .slice(0, REFLOW_MAX)
     .map(({ from, to }) => ({ from: toViewport(from), to: toViewport(to) }))
   const ghosts = items.map(({ to }) => guide(stage, "ghost", to))
   await Promise.all([
-    travel?.run(clock, 400, EASE),
+    travel?.run(clock, ACT, EASE),
     stage.cursor.press(clock),
-    ...items.map(({ from, to }, i) => clock.animate(ghosts[i]!, [frame(from), frame(to)], 400)),
+    ...items.map(({ from, to }, i) =>
+      clock.animate(ghosts[i]!, [boxFrame(from), boxFrame(to)], ACT),
+    ),
   ])
   await Promise.all([
     stage.selection.fade(clock),
-    ...ghosts.map((ghost) => clock.animate(ghost, [{ opacity: 1 }, { opacity: 0 }], 150)),
+    ...ghosts.map((ghost) => clock.animate(ghost, [{ opacity: 1 }, { opacity: 0 }], FADE)),
   ])
 }
 
@@ -451,8 +449,8 @@ export async function playTransform(
     return playResize(stage, target, change, clock, travel)
   const width = target.offsetWidth
   const height = target.offsetHeight
-  const start = center(startOf(target, change, travel))
-  const end = center(target.getBoundingClientRect())
+  const start = centerOf(startOf(target, change, travel))
+  const end = centerOf(target.getBoundingClientRect())
   const css = (matrix: DOMMatrix) =>
     `matrix(${matrix.a}, ${matrix.b}, ${matrix.c}, ${matrix.d}, 0, 0)`
   // The top right corner is the handle a person would turn or pull.
@@ -460,19 +458,19 @@ export async function playTransform(
     const point = matrix.transformPoint({ x: width / 2, y: -height / 2 })
     return [middle.x + point.x, middle.y + point.y] as const
   }
-  await stage.cursor.moveTo(...corner(start, from), 250, clock)
+  await stage.cursor.moveTo(...corner(start, from), REACH, clock)
   stage.selection.show({ x: end.x - width / 2, y: end.y - height / 2, width, height })
   const box = stage.selection.element
   const first = `translate(${start.x - end.x}px, ${start.y - end.y}px) ${css(from)}`
   box.style.transform = first
   await stage.cursor.press(clock)
   await Promise.all([
-    travel?.run(clock, 400, EASE_BOTH),
-    stage.cursor.moveTo(...corner(end, to), 400, clock, EASE_BOTH),
+    travel?.run(clock, ACT, EASE_BOTH),
+    stage.cursor.moveTo(...corner(end, to), ACT, clock, EASE_BOTH),
     clock.animate(
       box,
       [{ transform: first }, { transform: `translate(0px, 0px) ${css(to)}` }],
-      400,
+      ACT,
       EASE_BOTH,
     ),
   ])
@@ -533,5 +531,5 @@ export async function playRestyle(
     clock.animate(after.line, [{ opacity: 0 }, { opacity: 1 }], 300, EASE_BOTH),
   ])
   before.mask.remove()
-  await stage.selection.fade(clock, 150)
+  await stage.selection.fade(clock, FADE)
 }

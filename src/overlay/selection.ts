@@ -1,5 +1,5 @@
 import type { Rect } from "../runtime/types"
-import { place } from "./root"
+import { boxFrame, place } from "./box"
 import type { Clock } from "./timing"
 
 const GAP = 3
@@ -9,13 +9,6 @@ const around = (rect: Rect): Rect => ({
   y: rect.y - GAP,
   width: rect.width + GAP * 2,
   height: rect.height + GAP * 2,
-})
-
-const frame = (rect: Rect): Keyframe => ({
-  left: `${rect.x}px`,
-  top: `${rect.y}px`,
-  width: `${rect.width}px`,
-  height: `${rect.height}px`,
 })
 
 export class Selection {
@@ -44,19 +37,10 @@ export class Selection {
     this.box.style.display = "block"
   }
 
-  /** One soft pulse for a target that is likely but not confirmed. */
-  suggest(rect: Rect) {
-    this.show(rect)
-    this.box.animate([{ opacity: 0 }, { opacity: 0.75, offset: 0.4 }, { opacity: 0.45 }], {
-      duration: 500,
-      fill: "forwards",
-    })
-  }
-
   async moveTo(from: Rect, to: Rect, duration: number, clock: Clock, easing?: string) {
     this.show(from)
     place(this.box, around(to))
-    await clock.animate(this.box, [frame(around(from)), frame(around(to))], duration, easing)
+    await clock.animate(this.box, [boxFrame(around(from)), boxFrame(around(to))], duration, easing)
   }
 
   async fade(clock: Clock, duration = 150) {

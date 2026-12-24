@@ -7,6 +7,7 @@ const { version } = JSON.parse(await readFile(`${root}/package.json`, "utf8"))
 
 await rm(`${root}/dist`, { recursive: true, force: true })
 
+/** @satisfies {import("esbuild").BuildOptions} */
 const shared = {
   absWorkingDir: root,
   bundle: true,
@@ -14,6 +15,7 @@ const shared = {
   logLevel: "warning",
   legalComments: "inline",
 }
+/** @type {import("esbuild").BuildOptions} */
 const node = { ...shared, platform: "node", format: "cjs", target: "node20" }
 
 const results = await Promise.all([
@@ -73,13 +75,17 @@ for (const { metafile } of results)
       if (name && bytesInOutput > 0) bundled.add(name[0])
     }
 const notices = []
-for (const path of [...bundled].sort()) {
+for (const path of [...bundled].toSorted((a, b) => a.localeCompare(b))) {
   const folder = `${root}/${path}`
-  const { name, version, license } = JSON.parse(await readFile(`${folder}package.json`, "utf8"))
+  const {
+    name,
+    version: release,
+    license,
+  } = JSON.parse(await readFile(`${folder}package.json`, "utf8"))
   const file = (await readdir(folder)).find((entry) => /^licen[cs]e/i.test(entry))
   if (!file) throw new Error(`${name} is bundled but has no license file`)
   const text = (await readFile(`${folder}${file}`, "utf8")).trim()
-  notices.push(`${name} ${version} (${license})\n\n${text}\n`)
+  notices.push(`${name} ${release} (${license})\n\n${text}\n`)
 }
 await writeFile(
   `${root}/dist/THIRD_PARTY_LICENSES.txt`,

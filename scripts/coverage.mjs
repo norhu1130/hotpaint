@@ -88,6 +88,7 @@ const ROLES = {
 const roleOf = (name) =>
   Object.keys(ROLES).find((role) => ROLES[role].split(/\s+/).includes(name)) ?? null
 
+/** The first pattern that a property fits says how it is shown. @type {[string, RegExp][]} */
 const FAMILIES = [
   [
     "standback",
@@ -132,6 +133,7 @@ const FAMILIES = [
     /^(background-|border-|corner-|outline-style|(column|row)-rule-|rule-|clip|mask|-webkit-mask|filter|backdrop-filter|mix-blend-mode|isolation|z-index|overflow|object-|list-style-|counter-|content|shape-|image-rendering|-webkit-box-reflect|-webkit-border-image|box-decoration-break|-webkit-box-decoration-break|paint-order)/,
   ],
 ]
+/** @type {(name: string) => string | null} */
 const familyOf = (name) => FAMILIES.find(([, pattern]) => pattern.test(name))?.[0] ?? null
 const FAMILY_NAMES = {
   drag: "Drag",
@@ -180,17 +182,18 @@ const elements = await page.evaluate((names) => {
   return names.flatMap((name) => {
     const element = document.createElement(name)
     if (element instanceof HTMLUnknownElement) return []
-    const group = element.matches(EXCLUDED)
+    const is = (/** @type {string} */ selector) => element.matches(selector)
+    const group = is(EXCLUDED)
       ? "excluded"
       : name === "body"
         ? "page"
-        : element.matches(MEDIA)
+        : is(MEDIA)
           ? "media"
-          : element.matches(SEMANTIC)
+          : is(SEMANTIC)
             ? "always"
-            : element.matches(TEXTUAL)
+            : is(TEXTUAL)
               ? "text"
-              : element.matches(BOX)
+              : is(BOX)
                 ? "box"
                 : "never"
     return [{ name, group }]
@@ -240,7 +243,7 @@ const css = await page.evaluate((values) => {
         element.style.cssText = inline
       }
     }
-    return { name, best, unseen, changed }
+    return { name, best, unseen, changed, visible: null }
   })
 }, VALUES)
 

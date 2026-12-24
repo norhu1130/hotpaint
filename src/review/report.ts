@@ -64,6 +64,7 @@ function notesOf({ notes, changes, played, restless }: Review): string[] {
 
 /** Writes the report and returns the path of the page to open. */
 export function writeReport(folder: string, title: string, reviews: Review[]): string {
+  const pages: object[] = []
   const parts = reviews.map((review, index) => {
     const save = (name: string, data: Buffer | null) => {
       if (!data) return null
@@ -73,9 +74,23 @@ export function writeReport(folder: string, title: string, reviews: Review[]): s
     }
     const page = escape(review.page)
     const film = save("changes", review.film)
+    const files = {
+      film,
+      before: save("before", review.before),
+      after: save("after", review.after),
+    }
+    const { changes, played } = review
+    pages.push({
+      page: review.page,
+      summary: summaryOf(review),
+      notes: notesOf(review),
+      changes,
+      played,
+      files,
+    })
     const figures = [
-      ["Before", save("before", review.before)],
-      ["After", save("after", review.after)],
+      ["Before", files.before],
+      ["After", files.after],
     ].flatMap(([name, file]) =>
       file
         ? `<figure><figcaption>${name}</figcaption><a href="${file}"><img src="${file}" alt="${page} ${name!.toLowerCase()} the change"></a></figure>`
@@ -92,6 +107,8 @@ export function writeReport(folder: string, title: string, reviews: Review[]): s
       "</section>",
     ].join("\n")
   })
+  // The same for programs, such as the GitHub Action.
+  writeFileSync(join(folder, "review.json"), `${JSON.stringify({ title, pages }, null, 2)}\n`)
   const path = join(folder, "index.html")
   writeFileSync(
     path,

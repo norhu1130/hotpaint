@@ -1,6 +1,6 @@
-import { expect } from "@playwright/test"
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { expect } from "@playwright/test"
 import { App } from "./app"
 import { test } from "./base"
 import { copyApp, mustRun, REPO, run, serve, TARBALL, WORK, type Server } from "./consumer"
@@ -29,7 +29,8 @@ for (const { name, APP, css, keeps } of APPS)
     let before: Record<string, string>
     const read = (file: string) => readFileSync(join(dir, file), "utf8")
     const hotpaint = (...args: string[]) => run(dir, "npm", ["exec", "--", "hotpaint", ...args])
-    const start = () => serve(dir, "npm", ["run", "dev", "--", "--port", "0"])
+    const start = (...args: string[]) =>
+      serve(dir, "npm", ["run", "dev", "--", "--port", "0", ...args])
 
     test.beforeAll(async () => {
       dir = join(WORK, `vite ${name} ${test.info().workerIndex}`)
@@ -52,6 +53,7 @@ for (const { name, APP, css, keeps } of APPS)
       const app = new App(dir, server, page)
       await app.open()
       await page.getByRole("button", { name: "Order" }).click()
+      // The click must be long enough ago that the edit does not count as an effect of it.
       await page.waitForTimeout(1200)
       await app.edit(APP, "Lunch is ready", "Dinner is served")
       const samples = await app.playback()
@@ -73,8 +75,10 @@ for (const { name, APP, css, keeps } of APPS)
       let from = (await app.samples()).length
       await app.edit(css, "width: 240px", "width: 420px")
       await expect
-        .poll(async () => (await page.locator("#card").boundingBox())!.width)
+        // Svelte makes the component anew, and for a moment there is no card.
+        .poll(async () => (await page.locator("#card").boundingBox())?.width ?? 0)
         .toBeGreaterThan(400)
+      // Until the cue is over.
       await page.waitForTimeout(1500)
       const sized = (await app.samples()).slice(from)
       expect(sized.some((s) => s.outline && s.tag?.startsWith("Claude"))).toBe(true)
@@ -86,6 +90,7 @@ for (const { name, APP, css, keeps } of APPS)
       from = (await app.samples()).length
       await app.edit(APP, '"Fresh bread"]', '"Fresh bread", "Apple pie"]')
       await expect(page.locator("li")).toHaveCount(3)
+      // Until the cue is over.
       await page.waitForTimeout(2000)
       const added = (await app.samples()).slice(from)
       expect(added.some((s) => s.outline && s.tag?.startsWith("Claude"))).toBe(true)
@@ -117,6 +122,25 @@ for (const { name, APP, css, keeps } of APPS)
       await expect.poll(() => server.output().split("server restarted").length).toBeGreaterThan(2)
     })
 
+    test("V5 the config can be in another folder than the app", async ({ page }) => {
+      await server.stop()
+      const config = read("vite.config.ts")
+      rmSync(join(dir, "vite.config.ts"))
+      mkdirSync(join(dir, "config"))
+      writeFileSync(join(dir, "config/vite.config.ts"), config)
+      server = await start("--config", "config/vite.config.ts")
+      const app = new App(dir, server, page)
+      await app.open()
+      await app.edit(APP, "Open until three", "Open until four")
+      expect((await app.playback()).some((s) => s.marked === "Open until three")).toBe(true)
+      app.restore()
+      await server.stop()
+      rmSync(join(dir, "config"), { recursive: true })
+      writeFileSync(join(dir, "vite.config.ts"), config)
+      server = await start()
+    })
+
+    // Last, because Hotpaint is gone from the app afterwards.
     test("V4 doctor, a production build and removal", async () => {
       const doctor = hotpaint("doctor")
       expect(doctor.output).toContain("vite.config.ts loads Hotpaint")

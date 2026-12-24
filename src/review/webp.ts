@@ -42,18 +42,18 @@ function imageOf(file: Buffer): Buffer {
 /** Joins still pictures into one animated WebP that repeats forever. `x` and `y` must be even. */
 export function animate(pictures: Picture[], width: number, height: number): Buffer {
   const ANIMATED = 0x02
-  const frames = pictures.map(({ data, x, y, width, height, ms }) =>
+  const frames = pictures.map((picture) =>
     chunk(
       "ANMF",
       Buffer.concat([
-        u24(x / 2),
-        u24(y / 2),
-        u24(width - 1),
-        u24(height - 1),
-        u24(Math.min(MAX_MS, Math.max(1, Math.round(ms)))),
+        u24(picture.x / 2),
+        u24(picture.y / 2),
+        u24(picture.width - 1),
+        u24(picture.height - 1),
+        u24(Math.min(MAX_MS, Math.max(1, Math.round(picture.ms)))),
         // Drawn over the picture before, without blending.
         Buffer.from([0x02]),
-        imageOf(data),
+        imageOf(picture.data),
       ]),
     ),
   )

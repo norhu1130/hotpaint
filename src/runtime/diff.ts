@@ -1,5 +1,8 @@
-import { matchFrames } from "./matcher"
+import { isClear, px } from "./css"
+import { explainLayout, MOVE_THRESHOLD, rawChange, Tree, type Layout, type Raw } from "./layout"
+import { matchFrames, type Pair } from "./matcher"
 import {
+  actionOf,
   PAGE_UID,
   type Changes,
   type Frame,
@@ -11,10 +14,7 @@ import {
   type VisualAction,
 } from "./types"
 
-export const MOVE_THRESHOLD = 4
-const TOLERANCE = 2
-/** One container needs this many moved children to count as a new layout. */
-const REFLOW_MIN = 4
+/** A cue shows this many children of a container that was laid out anew. */
 export const REFLOW_MAX = 12
 const INHERITED = new Set<StyleName>([
   "color",
@@ -29,20 +29,6 @@ const INHERITED = new Set<StyleName>([
   "textAlign",
   "textShadow",
   "sweepText",
-])
-/** Changes of these re-lay out everything inside the element. */
-const METRIC = new Set<StyleName>([
-  "fontSize",
-  "fontWeight",
-  "fontFamily",
-  "fontStyle",
-  "letterSpacing",
-  "wordSpacing",
-  "lineHeight",
-  "textTransform",
-  "padding",
-  "borderWidth",
-  "gap",
 ])
 /** Smallest difference that counts, in px, for values that are lists of lengths. */
 const MIN_DELTA: Partial<Record<StyleName, number>> = {
@@ -59,8 +45,6 @@ const MIN_DELTA: Partial<Record<StyleName, number>> = {
 }
 /** Colors in these follow the text color unless they are set. */
 const FOLLOWS_COLOR = new Set<StyleName>(["borderColor", "outline", "boxShadow", "textShadow"])
-
-const px = (value: string) => Number.parseFloat(value) || 0
 
 /** Largest difference between two lists of lengths, or null when they are not such lists. */
 function lengthDelta(from: string, to: string): number | null {
@@ -95,9 +79,6 @@ function styleActions(before: Snapshot, after: Snapshot): VisualAction[] {
   return actions
 }
 
-const sameShift = (a: { dx: number; dy: number }, b: { dx: number; dy: number }) =>
-  Math.abs(a.dx - b.dx) <= TOLERANCE && Math.abs(a.dy - b.dy) <= TOLERANCE
-
 const near = (a: Rect, b: Rect) =>
   Math.abs(a.x - b.x) <= 2 &&
   Math.abs(a.y - b.y) <= 2 &&
@@ -115,51 +96,48 @@ const replaces = (a: Snapshot, b: Snapshot) =>
 export const onlyDigitsDiffer = (before: string, after: string) =>
   /\d/.test(before) && before.replace(/[\d.,:]+/g, "0") === after.replace(/[\d.,:]+/g, "0")
 
-type Raw = TargetChange & { dx: number; dy: number; dw: number; dh: number }
-
 /** Compare two settled frames and keep only the changes a person would call "the edit". */
 export function diffFrames(before: Frame, after: Frame): Changes {
   const { pairs, removed, inserted } = matchFrames(before, after)
-  const raw = new Map<string, Raw>()
-  for (const { before: a, after: b } of pairs) {
-    const scrolled = a.scroll.x !== b.scroll.x || a.scroll.y !== b.scroll.y
-    const still = scrolled && (a.pinned || b.pinned)
-    const change: Raw = {
-      uid: b.uid,
-      before: a,
-      after: b,
-      actions: styleActions(a, b),
-      dx: still ? 0 : b.rect.x - a.rect.x,
-      dy: still ? 0 : b.rect.y - a.rect.y,
-      dw: b.rect.width - a.rect.width,
-      dh: b.rect.height - a.rect.height,
-    }
-    if (a.text !== b.text && (a.text || b.text))
-      change.actions.unshift({ kind: "text", uid: b.uid, before: a.text, after: b.text })
-    raw.set(b.uid, change)
-  }
+  const tree = new Tree(
+    new Map(pairs.map((pair) => [pair.after.uid, rawChange(pair, contentActions(pair))])),
+  )
+  const page = pageChange(before, after)
+  dropInherited(tree, page)
+  const layout = explainLayout(tree, removed.length + inserted.length > 0)
 
-  const ancestors = function* (change: Raw): Generator<Raw> {
-    const seen = new Set<string>()
-    let uid = change.after.ancestor
-    while (uid && !seen.has(uid)) {
-      seen.add(uid)
-      const parent = raw.get(uid)
-      if (!parent) return
-      yield parent
-      uid = parent.after.ancestor
-    }
-  }
-  const isAncestor = (maybe: Raw, of: Raw) => [...ancestors(of)].includes(maybe)
-  const all = [...raw.values()]
+  const result: Changes = [
+    ...(page && page.actions.length > 0 ? [page] : []),
+    ...tree.all.flatMap((change) => {
+      const actions = [...change.actions, ...layoutActions(change, layout)]
+      const { uid, before: from, after: to } = change
+      return actions.length > 0 ? [{ uid, before: from, after: to, actions }] : []
+    }),
+    ...arrivals(before, removed, inserted),
+    ...departures(after, removed, inserted),
+    ...startedAnimations(before, after),
+  ]
+  result.sort((a, b) => rank(a) - rank(b))
+  result.shifts = shiftsOf(tree.all)
+  return result
+}
 
-  // An inherited value belongs to the outermost element that changed the same way.
-  const page =
-    before.page && after.page
-      ? { before: before.page, after: after.page, actions: styleActions(before.page, after.page) }
-      : null
-  for (const change of all) {
-    const parent = ancestors(change).next().value ?? page
+/** What is different about an element itself, wherever it is. */
+function contentActions({ before, after }: Pair): VisualAction[] {
+  const styles = styleActions(before, after)
+  if (before.text === after.text) return styles
+  return [{ kind: "text", uid: after.uid, before: before.text, after: after.text }, ...styles]
+}
+
+function pageChange({ page: before }: Frame, { page: after }: Frame): TargetChange | null {
+  if (!before || !after) return null
+  return { uid: PAGE_UID, before, after, actions: styleActions(before, after) }
+}
+
+/** An inherited value belongs to the outermost element that changed the same way. */
+function dropInherited(tree: Tree, page: TargetChange | null) {
+  for (const change of tree.all) {
+    const parent = tree.parent(change) ?? page
     if (!parent) continue
     change.actions = change.actions.filter(
       (action) =>
@@ -169,183 +147,80 @@ export function diffFrames(before: Frame, after: Frame): Changes {
         parent.after.styles[action.property] !== action.to,
     )
   }
+}
 
-  const direct = all.filter((change) => change.actions.length > 0)
-  // New text or font metrics re-lay out everything inside the element.
-  const reflowed = new Set(
-    direct.filter((change) =>
-      change.actions.some(
-        (action) =>
-          action.kind === "text" || (action.kind === "style" && METRIC.has(action.property)),
-      ),
-    ),
-  )
-  const followsText = (change: Raw) => [...ancestors(change)].some((parent) => reflowed.has(parent))
-  // Siblings in a box that fits its content stretch along with the text that changed.
-  const stretchedWith = (change: Raw, side: "dw" | "dh") =>
-    !reflowed.has(change) &&
-    [...reflowed].some(
-      (other) =>
-        other.after.parentKey === change.after.parentKey &&
-        Math.abs(other[side] - change[side]) <= TOLERANCE,
-    )
-  const structural = removed.length + inserted.length > 0
-
-  // Resizes: width flows from parent to child, height from child to parent.
-  const resized: Raw[] = []
-  for (const change of all) {
-    const wide =
-      Math.abs(change.dw) >= MOVE_THRESHOLD &&
-      !stretchedWith(change, "dw") &&
-      ![...ancestors(change)].some((parent) => Math.abs(parent.dw) >= MOVE_THRESHOLD)
-    const tall =
-      Math.abs(change.dh) >= MOVE_THRESHOLD &&
-      !structural &&
-      !stretchedWith(change, "dh") &&
-      !all.some(
-        (child) =>
-          child !== change &&
-          isAncestor(change, child) &&
-          (Math.abs(child.dh) >= 1 || child.actions.length > 0),
-      )
-    if ((wide || tall) && !followsText(change)) resized.push(change)
-  }
-  const causes = [...new Set([...direct, ...resized])].filter(
-    (change) => Math.abs(change.dw) >= 1 || Math.abs(change.dh) >= 1,
-  )
-
-  const movers = all.filter((change) => {
-    const { dx, dy } = change
-    if (Math.abs(dx) < MOVE_THRESHOLD && Math.abs(dy) < MOVE_THRESHOLD) return false
-    const parents = [...ancestors(change)]
-    if (
-      parents.some(
-        (parent) =>
-          Math.abs(parent.dx - dx) <= TOLERANCE &&
-          Math.abs(parent.dy - dy) <= TOLERANCE &&
-          (parent.dx !== 0 || parent.dy !== 0),
-      )
-    )
-      return false
-    if (parents.some((parent) => resized.includes(parent)) || followsText(change)) return false
-    const vertical = Math.abs(dx) < MOVE_THRESHOLD
-    const horizontal = Math.abs(dy) < MOVE_THRESHOLD
-    // Pushed along by something that changed size, or by inserted and removed content.
-    if (vertical && structural) return false
-    return !causes.some(
-      (cause) =>
-        (cause === change || !isAncestor(cause, change)) &&
-        ((vertical && Math.abs(cause.dh) >= 1) || (horizontal && Math.abs(cause.dw) >= 1)),
-    )
-  })
-  // One shared shift across many elements is layout, not a set of individual moves.
-  const isolated = movers.filter((change) => {
-    const together = movers.filter(
-      (other) =>
-        Math.abs(other.dx - change.dx) <= TOLERANCE && Math.abs(other.dy - change.dy) <= TOLERANCE,
-    )
-    return (
-      together.length <= 3 &&
-      together.every((other) => other.after.parentKey === change.after.parentKey)
-    )
-  })
-
-  // Many children of one container in new places: the container was laid out differently.
-  const groups = new Map<string, Raw[]>()
-  for (const change of movers)
-    groups.set(change.after.parentKey, [...(groups.get(change.after.parentKey) ?? []), change])
-  const reflows = new Map<Raw, Raw[]>()
-  for (const group of groups.values()) {
-    if (group.length < REFLOW_MIN) continue
-    // The same shift elsewhere on the page means everything was pushed, not rearranged.
-    if (movers.some((other) => !group.includes(other) && group.some((m) => sameShift(m, other))))
-      continue
-    reflows.set(group[0]!, group)
-  }
-  const rearranged = new Set([...reflows.values()].flat())
-
-  const result: Changes = []
-  if (page && page.actions.length > 0)
-    result.push({ uid: PAGE_UID, before: page.before, after: page.after, actions: page.actions })
-  for (const change of all) {
-    const { uid, before: a, after: b } = change
-    const actions = [...change.actions]
-    const group = reflows.get(change)
-    if (group)
-      actions.push({
-        kind: "reflow",
-        uid,
-        items: group.map((member) => ({
-          uid: member.uid,
-          from: member.before.rect,
-          to: member.after.rect,
-        })),
-      })
-    else if (isolated.includes(change) && !rearranged.has(change))
-      actions.push({ kind: "move", uid, from: a.rect, to: b.rect })
-    // A size change that merely follows from new text is part of the text edit.
-    if (resized.includes(change) && !actions.some((action) => action.kind === "text"))
-      actions.push({ kind: "resize", uid, from: a.rect, to: b.rect })
-    if (actions.length > 0) result.push({ uid, before: a, after: b, actions })
-  }
-
-  // Elements that came or went. Scrolled, capped, animating and remounted ones do not count.
-  const unknown = (frame: Frame, uid: string) =>
-    frame.outside?.has(uid) === true || frame.animating?.has(uid) === true
-  const came = inserted.filter(
-    (item) => !unknown(before, item.uid) && !removed.some((old) => replaces(old, item)),
-  )
-  const went = removed.filter(
-    (item) => !unknown(after, item.uid) && !inserted.some((fresh) => replaces(item, fresh)),
-  )
-  const outermost = (items: Snapshot[]) => {
-    const uids = new Set(items.map((item) => item.uid))
-    return items.filter((item) => !item.ancestor || !uids.has(item.ancestor))
-  }
-  for (const item of outermost(came))
-    result.push({
-      uid: item.uid,
-      before: item,
-      after: item,
-      actions: [{ kind: "appear", uid: item.uid }],
+function layoutActions(change: Raw, { resized, moved, reflows }: Layout): VisualAction[] {
+  const { uid } = change
+  const [from, to] = [change.before.rect, change.after.rect]
+  const actions: VisualAction[] = []
+  const group = reflows.get(change)
+  if (group)
+    actions.push({
+      kind: "reflow",
+      uid,
+      items: group.map((member) => ({
+        uid: member.uid,
+        from: member.before.rect,
+        to: member.after.rect,
+      })),
     })
+  else if (moved.has(change)) actions.push({ kind: "move", uid, from, to })
+  // A size change that merely follows from new text is part of the text edit.
+  if (resized.has(change) && !actionOf(change, "text"))
+    actions.push({ kind: "resize", uid, from, to })
+  return actions
+}
+
+/** Scrolled out of view, past the limit or moved by an animation, so nothing is known of it. */
+const isUnknown = (frame: Frame, uid: string) =>
+  frame.outside?.has(uid) === true || frame.animating?.has(uid) === true
+
+function outermost(items: Snapshot[]): Snapshot[] {
+  const uids = new Set(items.map((item) => item.uid))
+  return items.filter((item) => !item.ancestor || !uids.has(item.ancestor))
+}
+
+/** Elements that are new on the page, remounted ones left out. */
+function arrivals(before: Frame, removed: Snapshot[], inserted: Snapshot[]): TargetChange[] {
+  const came = inserted.filter(
+    (item) => !isUnknown(before, item.uid) && !removed.some((old) => replaces(old, item)),
+  )
+  return outermost(came).map((item) => only(item, { kind: "appear", uid: item.uid }))
+}
+
+/** Elements that are gone from the page, remounted ones left out. */
+function departures(after: Frame, removed: Snapshot[], inserted: Snapshot[]): TargetChange[] {
+  const went = removed.filter(
+    (item) => !isUnknown(after, item.uid) && !inserted.some((fresh) => replaces(item, fresh)),
+  )
   const byUid = new Map(removed.map((item) => [item.uid, item]))
-  const within = (item: Snapshot, outer: Snapshot) => {
+  const isWithin = (item: Snapshot, outer: Snapshot) => {
     for (let uid = item.ancestor; uid; uid = byUid.get(uid)?.ancestor)
       if (uid === outer.uid) return true
     return false
   }
-  for (const item of outermost(went))
-    result.push({
-      uid: item.uid,
-      before: item,
-      after: item,
-      actions: [
-        {
-          kind: "leave",
-          uid: item.uid,
-          rect: item.rect,
-          inside: removed.filter((other) => within(other, item)),
-        },
-      ],
-    })
-  // The page's own animation started on an element that stood still before.
-  for (const uid of after.animating ?? []) {
-    const item = before.get(uid)
-    if (item && !before.animating?.has(uid))
-      result.push({
-        uid,
-        before: item,
-        after: item,
-        actions: [{ kind: "style", uid, property: "standback", from: "", to: "running" }],
-      })
-  }
-  result.sort((a, b) => rank(a) - rank(b))
-  result.shifts = shiftsOf(all)
-  return result
+  return outermost(went).map((item) => {
+    const inside = removed.filter((other) => isWithin(other, item))
+    return only(item, { kind: "leave", uid: item.uid, rect: item.rect, inside })
+  })
 }
 
-const CLEAR = /^(transparent|rgba\(0, 0, 0, 0\))$/
+/** The page's own animation started on an element that stood still before. */
+function startedAnimations(before: Frame, after: Frame): TargetChange[] {
+  return [...(after.animating ?? [])].flatMap((uid) => {
+    const item = before.get(uid)
+    if (!item || before.animating?.has(uid)) return []
+    return only(item, { kind: "style", uid, property: "standback", from: "", to: "running" })
+  })
+}
+
+/** A change of an element of which only one look is known. */
+const only = (item: Snapshot, action: VisualAction): TargetChange => ({
+  uid: item.uid,
+  before: item,
+  after: item,
+  actions: [action],
+})
 
 /** Everything that stands somewhere else or has another size, whatever the reason. */
 function shiftsOf(all: Raw[]): Shift[] {
@@ -359,7 +234,7 @@ function shiftsOf(all: Raw[]): Shift[] {
       dw,
       dh,
       box:
-        !CLEAR.test(after.styles.backgroundColor) ||
+        !isClear(after.styles.backgroundColor) ||
         after.styles.borderColor !== "" ||
         (after.styles.boxShadow !== "none" && after.styles.boxShadow !== ""),
     }))

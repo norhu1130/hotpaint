@@ -1,4 +1,5 @@
 import { normalizeText } from "../shared/protocol"
+import { isClear } from "./css"
 import {
   JOIN,
   MORPH_NAMES,
@@ -14,7 +15,7 @@ import {
   type StyleName,
 } from "./types"
 
-export const MAX_TARGETS = 200
+const MAX_TARGETS = 200
 const MAX_CANDIDATES = 2000
 
 export const SEMANTIC =
@@ -75,7 +76,7 @@ function hasPaint(element: Element): boolean {
   return (
     style.backgroundImage !== "none" ||
     style.boxShadow !== "none" ||
-    !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(style.backgroundColor) ||
+    !isClear(style.backgroundColor) ||
     (style.borderStyle !== "none" && /[1-9]/.test(style.borderWidth))
   )
 }
@@ -356,7 +357,7 @@ function isShown(element: Element, snapshot: Snapshot): boolean {
 export const OWN_ANIMATION = "hotpaint"
 
 /** Elements with a running page animation or transition. Their geometry is not a settled value. */
-export function animatedElements(): Set<Element> {
+function animatedElements(): Set<Element> {
   const elements = new Set<Element>()
   for (const animation of document.getAnimations?.() ?? []) {
     const effect = animation.effect

@@ -105,7 +105,7 @@ function entriesOf(text: string, target: Entries, event: string): unknown[] | nu
   return entries === undefined ? [] : Array.isArray(entries) ? entries : null
 }
 
-export type HookPlan = { text: string; added: string[]; conflict: boolean }
+type HookPlan = { text: string; added: string[]; conflict: boolean }
 
 export function addHooks(text: string, target: Entries = CLAUDE): HookPlan {
   const added: string[] = []
@@ -143,7 +143,7 @@ export function hookFile(target: Target, text: string | null): string | null {
   return hooks.conflict ? null : hooks.text
 }
 
-export type HookState = "ready" | "missing" | "outdated" | "conflict"
+type HookState = "ready" | "missing" | "outdated" | "conflict"
 
 /** What `init` would find in the hook file of an agent. */
 export function hookState(target: Target, text: string | null): HookState {

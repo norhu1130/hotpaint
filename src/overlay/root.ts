@@ -1,4 +1,3 @@
-import type { Rect } from "../runtime/types"
 import { Cursor } from "./cursor"
 import { Selection } from "./selection"
 
@@ -71,7 +70,7 @@ export type MissedOffer = {
   /** They are being played one after another. */
   touring: boolean
 }
-export type MissedActions = { next(): void; all(): void; stop(): void; dismiss(): void }
+type MissedActions = Record<"next" | "all" | "stop" | "dismiss", () => void>
 
 /** Everything drawn for one target. Targets of the same edit each get their own. */
 export class Stage {
@@ -103,9 +102,9 @@ export class Stage {
   }
 }
 
-/** The single host element and its layers. Visuals are inert; only the chip takes input. */
 const TRAIL = 60
 
+/** The single host element and its layers. Visuals are inert; only the chip takes input. */
 export class Overlay {
   private host = document.createElement("hotpaint-overlay")
   private chip = document.createElement("button")
@@ -240,11 +239,4 @@ function isFloating(element: Element): boolean {
     if (position === "fixed" || position === "sticky") return true
   }
   return false
-}
-
-export function place(element: HTMLElement, rect: Rect) {
-  element.style.left = `${rect.x}px`
-  element.style.top = `${rect.y}px`
-  element.style.width = `${rect.width}px`
-  element.style.height = `${rect.height}px`
 }

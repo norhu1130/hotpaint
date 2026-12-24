@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
 import { constants } from "node:os"
 import { stripVTControlCharacters } from "node:util"
-import { closeBridge, openBridge } from "../server/open"
+import { closeBridge, openBridge } from "./open"
 import { findPackage, UserError } from "./project"
 
 const LOCAL_URL = /Local:\s+http:\/\/[^\s:/]+:(\d+)/

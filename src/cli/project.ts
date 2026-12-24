@@ -71,3 +71,10 @@ export function parseNextDev(script: string): string[] | null {
   if (tokens[0] !== "next" || tokens[1] !== "dev") return null
   return tokens.every((token) => SAFE_TOKEN.test(token)) ? tokens.slice(2) : null
 }
+
+/** The folders on the way to a file inside of the project, the deepest first. */
+export function parentsOf(file: string): string[] {
+  const folders: string[] = []
+  for (let folder = dirname(file); folder !== "."; folder = dirname(folder)) folders.push(folder)
+  return folders
+}

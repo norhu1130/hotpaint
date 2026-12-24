@@ -1,6 +1,6 @@
-import { expect } from "@playwright/test"
 import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { expect } from "@playwright/test"
 import { App } from "./app"
 import { test } from "./base"
 import { CLEAN, copyApp, hotpaintDev, mustRun, NEXT, TARBALL, WORK, type Server } from "./consumer"
@@ -79,6 +79,7 @@ for (const { name, flags } of BUNDLERS)
       const app = new App(dir, server, page)
       await app.open()
       await page.getByRole("button", { name: "Order" }).click()
+      // The click must be long enough ago that the edit does not count as an effect of it.
       await page.waitForTimeout(1200)
       await app.edit("pages/index.tsx", "Lunch is ready", "Dinner is served")
       const samples = await app.playback()
@@ -105,6 +106,7 @@ for (const { name, flags } of BUNDLERS)
       await app.open()
       await page.getByRole("link", { name: "Menu" }).click()
       await expect(page.locator("#dish")).toHaveText("Tomato soup")
+      // The new page has to be measured, and its arrival must be over.
       await page.waitForTimeout(2000)
       await app.edit("pages/menu.tsx", "Tomato soup", "Onion soup")
       const samples = await app.playback()

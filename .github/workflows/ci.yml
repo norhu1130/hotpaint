@@ -33,8 +33,49 @@ jobs:
       - run: npm ci
       - run: npm run format:check
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm test
       - run: npm pack --dry-run
+
+  # The action as others use it, except that the package comes from this commit.
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm pack
+      - name: Serve two versions of a page
+        run: |
+          mkdir -p "$RUNNER_TEMP/before" "$RUNNER_TEMP/after"
+          echo '<!doctype html><h1>Old words</h1>' > "$RUNNER_TEMP/before/index.html"
+          echo '<!doctype html><h1>New words</h1>' > "$RUNNER_TEMP/after/index.html"
+          python3 -m http.server 4001 --directory "$RUNNER_TEMP/before" > /dev/null 2>&1 &
+          python3 -m http.server 4002 --directory "$RUNNER_TEMP/after" > /dev/null 2>&1 &
+          for port in 4001 4002; do
+            curl --retry 20 --retry-connrefused --retry-delay 1 -fsS "http://localhost:$port" > /dev/null
+          done
+          echo "TARBALL=$(ls "$PWD"/hotpaint-*.tgz)" >> "$GITHUB_ENV"
+      - id: hotpaint
+        uses: ./
+        with:
+          before: http://localhost:4001
+          after: http://localhost:4002
+          version: ${{ env.TARBALL }}
+          comment: "false"
+      - env:
+          REPORT: ${{ steps.hotpaint.outputs.report }}
+          URL: ${{ steps.hotpaint.outputs.report-url }}
+        run: |
+          grep -q "New words" "$REPORT/review.json"
+          test -s "$REPORT/1-changes.webp"
+          test -n "$URL"
 
   browser:
     strategy:

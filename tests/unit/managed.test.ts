@@ -1,4 +1,7 @@
+import { lstatSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { describe, expect, test } from "vitest"
+import { CLAUDE, HOOK_EVENTS, hookEntry, TARGETS } from "../../src/cli/agents"
 import {
   addClientBlock,
   addHooks,
@@ -9,11 +12,8 @@ import {
   setDevScript,
   upgradeClientBlock,
 } from "../../src/cli/managed"
-import { CLAUDE, HOOK_EVENTS, hookEntry, TARGETS } from "../../src/cli/agents"
-import { lstatSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { parseNextDev, writeText } from "../../src/cli/project"
+import { tempFolder } from "./folder"
 
 describe("client block", () => {
   for (const [name, text] of Object.entries({
@@ -157,7 +157,7 @@ test("the script edit leaves the rest of package.json alone", () => {
 })
 
 test("writing through a link keeps the link", () => {
-  const folder = mkdtempSync(join(tmpdir(), "hotpaint link "))
+  const folder = tempFolder("link")
   const real = join(folder, "real.json")
   const link = join(folder, "link.json")
   writeFileSync(real, "{}", { mode: 0o600 })

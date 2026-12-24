@@ -1,6 +1,4 @@
-import { mkdtempSync, statSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { statSync } from "node:fs"
 import { afterEach, beforeEach, expect, test } from "vitest"
 import { WebSocket } from "ws"
 import { startBridge, type Bridge } from "../../src/server/bridge"
@@ -12,8 +10,9 @@ import {
   removeDiscovery,
   writeDiscovery,
 } from "../../src/server/discovery"
-import { fingerprint, type HookV2, type Notice } from "../../src/shared/protocol"
 import type { FileChange } from "../../src/server/watch"
+import { fingerprint, type HookV2, type Notice } from "../../src/shared/protocol"
+import { tempFolder } from "./folder"
 
 let bridge: Bridge
 const opened: WebSocket[] = []
@@ -161,7 +160,7 @@ test("a tab that was away is told what it missed, and a new tab gets no history"
 })
 
 test("discovery is private, exclusive and removed only by its own run", async () => {
-  const root = mkdtempSync(join(tmpdir(), "hotpaint-root-"))
+  const root = tempFolder("root")
   const own = {
     v: 1 as const,
     run: bridge.run,

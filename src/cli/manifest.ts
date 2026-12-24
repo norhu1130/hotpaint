@@ -2,7 +2,7 @@ import { mkdirSync, rmdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { readText, writeText } from "./project"
 
-export type HookRecord = {
+type HookRecord = {
   /** The file did not exist before. */
   created: boolean
   /** Folders that were made for it, the deepest first. */

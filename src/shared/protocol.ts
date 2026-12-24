@@ -1,9 +1,9 @@
 import { isAgent } from "./agents"
 
-/** What a hook tells the bridge. It stays on this machine and never reaches the page. */
 /** idle: the session finished its turn, so no tool of it is running any more. */
 export type Phase = "prepare" | "complete" | "failed" | "idle"
 
+/** What a hook tells the bridge. It stays on this machine and never reaches the page. */
 export type HookV2 = {
   v: 2
   run: string

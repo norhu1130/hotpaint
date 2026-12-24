@@ -1,9 +1,9 @@
 import { toViewport } from "../runtime/snapshot"
 import { MORPH_NAMES, type TargetChange } from "../runtime/types"
 import { boxFacsimile, isOpaque, maskFor, measureText, surfaceOf } from "./facsimile"
-import type { Stage } from "./root"
 import { playLive, playSweep } from "./recipes"
-import type { Clock } from "./timing"
+import type { Stage } from "./root"
+import { ACT, EASE_BOTH, REACH, type Clock } from "./timing"
 import type { Travel } from "./travel"
 
 export const STYLE_DURATION = 800
@@ -57,12 +57,12 @@ export async function playStyle(
   const focus = measureText(target)?.glyphs ?? to
   const x = focus.x + focus.width * 0.75
   const y = focus.y + focus.height * 0.7
-  await Promise.all([stage.cursor.moveTo(x, y, 250, clock), clock.wait(250)])
+  await Promise.all([stage.cursor.moveTo(x, y, REACH, clock), clock.wait(REACH)])
   stage.selection.show(resized ? from : to)
   await Promise.all([
-    clock.wait(400),
-    resized && stage.selection.moveTo(from, to, 400, clock),
-    proxy && clock.animate(proxy, frames, 400, "ease-in-out"),
+    clock.wait(ACT),
+    resized && stage.selection.moveTo(from, to, ACT, clock),
+    proxy && clock.animate(proxy, frames, ACT, EASE_BOTH),
   ])
   stage.proxies.replaceChildren()
   await stage.selection.fade(clock)

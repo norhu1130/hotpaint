@@ -1,6 +1,6 @@
 import { parseServerMessage, type ClientMessage, type Notice, type Owner } from "../shared/protocol"
 
-export type Handlers = {
+type Handlers = {
   state(state: ConnectionState): void
   /** The key for fingerprints. Sent once per connection, before any change. */
   salt(salt: string): void

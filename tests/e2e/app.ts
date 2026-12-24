@@ -1,9 +1,9 @@
-import { expect, type Page } from "@playwright/test"
-import { test as base } from "./base"
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { expect, type Page } from "@playwright/test"
+import { test as base } from "./base"
 import { copyApp, hotpaintDev, mustRun, NEXT, TEMPLATE, WORK, type Server } from "./consumer"
 
 export type Box = { x: number; y: number; width: number; height: number }
@@ -59,6 +59,19 @@ export type Sample = {
   /** First of the many items of the crowded page. */
   crowd: Box | null
 }
+
+declare global {
+  interface Window {
+    /** One for each frame since the page was opened, see `record`. */
+    samples: Sample[]
+    /** What single tests leave on the page to come back to. */
+    putForward: (ms: number) => void
+    seen: { box: number; words: number }[]
+    old: Element
+    same?: boolean
+  }
+}
+
 type Phase = "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
 export type TraceItem =
   | { t: number; type: "file"; path: string; content: string | null }
@@ -74,8 +87,7 @@ export type Payload = {
 
 /** Reads the overlay once per frame. It observes only and never triggers anything. */
 function record() {
-  const samples: Sample[] = []
-  Object.assign(window, { samples })
+  const samples: Sample[] = (window.samples = [])
   const boxOf = (element: Element | null | undefined) => {
     if (!element || getComputedStyle(element).display === "none") return null
     const { x, y, width, height } = element.getBoundingClientRect()
@@ -241,6 +253,7 @@ export class App {
     await Promise.all(hooks)
   }
 
+  /** Runs the installed hook binary with a payload on stdin. */
   private raw(payload: object) {
     const child = spawn(process.execPath, [join(this.dir, "node_modules/hotpaint/dist/hook.cjs")], {
       cwd: this.dir,
@@ -271,21 +284,13 @@ export class App {
 
   /** One hook event of Claude Code, through the installed hook binary. */
   send(phase: Phase | "Stop", id = "", tool = "", input: object = {}, duration?: number) {
-    const child = spawn(process.execPath, [join(this.dir, "node_modules/hotpaint/dist/hook.cjs")], {
+    return this.raw({
+      session_id: "synthetic",
       cwd: this.dir,
-      env: { ...process.env, CLAUDE_PROJECT_DIR: this.dir },
-      stdio: ["pipe", "ignore", "ignore"],
+      hook_event_name: phase,
+      ...(phase === "Stop" ? {} : { tool_name: tool, tool_use_id: id, tool_input: input }),
+      ...(duration === undefined ? {} : { duration_ms: Math.round(duration) }),
     })
-    child.stdin.end(
-      JSON.stringify({
-        session_id: "synthetic",
-        cwd: this.dir,
-        hook_event_name: phase,
-        ...(phase === "Stop" ? {} : { tool_name: tool, tool_use_id: id, tool_input: input }),
-        ...(duration === undefined ? {} : { duration_ms: Math.round(duration) }),
-      }),
-    )
-    return new Promise<number | null>((resolve) => child.once("close", resolve))
   }
 
   /** Synthetic hook events around a real file change. */
@@ -297,22 +302,37 @@ export class App {
     return call
   }
 
+  /** The same for a tool that writes the whole file and does not say what it replaced. */
+  async rewrite(file: string, ...replacements: [string, string][]) {
+    const call = { id: randomUUID(), file, tool: "Write" as const }
+    await this.hook({ ...call, phase: "PreToolUse" })
+    this.write(file, ...replacements)
+    await this.hook({ ...call, phase: "PostToolUse" })
+  }
+
+  /** Tells the page that its tab went to the background or came back. */
+  turn(state: "hidden" | "visible") {
+    return this.page.evaluate((state) => {
+      Object.defineProperty(document, "visibilityState", { get: () => state, configurable: true })
+      document.dispatchEvent(new Event("visibilitychange"))
+    }, state)
+  }
+
   /** The decisions Hotpaint made, one line each. */
   trail(): Promise<string[]> {
     return this.page.evaluate(
-      () =>
-        (document.querySelector("hotpaint-overlay") as unknown as { trail?: string[] }).trail ?? [],
+      () => document.querySelector<Element & { trail?: string[] }>("hotpaint-overlay")!.trail ?? [],
     )
   }
 
   samples(): Promise<Sample[]> {
-    return this.page.evaluate(() => (window as unknown as { samples: Sample[] }).samples)
+    return this.page.evaluate(() => window.samples)
   }
 
   /** Wait for a cue to begin and for the overlay to be empty again, then return all frames. */
   async playback(named = true): Promise<Sample[]> {
     await this.page.waitForFunction((named) => {
-      const { samples } = window as unknown as { samples: Sample[] }
+      const { samples } = window
       const start = samples.findIndex((s) => (named ? s.tag : s.outline))
       if (start < 0) return false
       const tail = samples.slice(start).filter((s) => s.t > samples.at(-1)!.t - 300)
@@ -364,6 +384,9 @@ export function travelled(samples: Sample[], read: (sample: Sample) => number | 
     between: between.size,
   }
 }
+
+/** A cue that carries the name of an agent. */
+export const named = (sample: Sample) => sample.tag !== null
 
 /** Number of separate appearances of something. */
 export const count = (samples: Sample[], visible: (sample: Sample) => unknown) =>

@@ -1,4 +1,15 @@
+/** Quick to start and slow to arrive, as a hand moves a pointer. */
 export const EASE = "cubic-bezier(.22,1,.36,1)"
+/** For what moves on the page itself, which starts from rest. */
+/** The beats of a cue in ms: the pointer gets there, the change happens, the marks go. */
+export const REACH = 250
+export const ACT = 400
+export const FADE = 150
+/** Slower, for text and for elements that travel, which the eye has to follow. */
+export const SLOW_REACH = 300
+export const SLOW_ACT = 500
+
+export const EASE_BOTH = "ease-in-out"
 
 /** Waits that end within this many ms of each other end in the same task. */
 const TOGETHER = 4

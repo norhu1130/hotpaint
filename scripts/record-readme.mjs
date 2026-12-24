@@ -5,14 +5,12 @@
  * playground/ferry, and edits that page four times while a browser is recorded. The edits are
  * real, the hook events around them are the ones Claude Code would send. No agent is involved.
  */
-import { spawn, spawnSync } from "node:child_process"
-import { randomUUID } from "node:crypto"
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import { chromium } from "@playwright/test"
+import { connect, editAs, pack, prepare, repo, sh, startDev } from "./playground.mjs"
 
-const repo = resolve(import.meta.dirname, "..")
 const work = join(tmpdir(), "hotpaint-readme")
 const app = join(work, "app")
 const frames = join(work, "frames")
@@ -35,23 +33,8 @@ const EDITS = [
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
 
-function sh(command, args, cwd) {
-  const result = spawnSync(command, args, { cwd, encoding: "utf8" })
-  if (result.status !== 0) throw new Error(`${command} failed\n${result.stdout}${result.stderr}`)
-}
-
-mkdirSync(work, { recursive: true })
-sh("npm", ["pack", "--pack-destination", work], repo)
-const { version } = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))
-const tarball = join(work, `hotpaint-${version}.tgz`)
-if (!existsSync(join(app, "node_modules/next"))) {
-  rmSync(app, { recursive: true, force: true })
-  cpSync(join(repo, "playground/next-app"), app, {
-    recursive: true,
-    filter: (path) => !/\/(node_modules|\.next)$/.test(path),
-  })
-  sh("npm", ["install"], app)
-}
+const tarball = pack(work)
+prepare(app)
 cpSync(join(repo, "playground/ferry"), join(app, "app/ferry"), { recursive: true, force: true })
 // The round Next.js button would sit in the corner of the recording.
 const config = readFileSync(join(repo, "playground/next-app/next.config.ts"), "utf8")
@@ -59,36 +42,8 @@ writeFileSync(
   join(app, "next.config.ts"),
   config.replace("= {\n", "= {\n  devIndicators: false,\n"),
 )
-sh("npm", ["install", "--save-dev", tarball], app)
-sh("npm", ["exec", "--", "hotpaint", "init", "--yes", "--from", tarball], app)
-
-const cli = join(app, "node_modules/hotpaint/dist/cli.cjs")
-const dev = spawn(process.execPath, [cli, "dev", "--", "next", "dev", "-p", "0"], { cwd: app })
-
-function hook(phase, id) {
-  return new Promise((done) => {
-    const child = spawn(
-      process.execPath,
-      [join(app, "node_modules/hotpaint/dist/hook.cjs"), "claude"],
-      {
-        cwd: app,
-        env: { ...process.env, CLAUDE_PROJECT_DIR: app },
-        stdio: ["pipe", "ignore", "ignore"],
-      },
-    )
-    child.stdin.end(
-      JSON.stringify({
-        session_id: "readme",
-        cwd: app,
-        hook_event_name: phase,
-        tool_name: "Edit",
-        tool_use_id: id,
-        tool_input: { file_path: join(app, FILE) },
-      }),
-    )
-    child.once("close", done)
-  })
-}
+connect(app, tarball)
+const { dev, url } = await startDev(app)
 
 async function edit(changes) {
   const path = join(app, FILE)
@@ -97,25 +52,11 @@ async function edit(changes) {
     if (text.split(from).length !== 2) throw new Error(`Not exactly once in the page: ${from}`)
     text = text.replace(from, to)
   }
-  const id = randomUUID()
-  await hook("PreToolUse", id)
-  writeFileSync(path, text)
-  await hook("PostToolUse", id)
+  await editAs("claude", app, FILE, text)
 }
 
 let browser
 try {
-  const url = await new Promise((found, failed) => {
-    let text = ""
-    const read = (chunk) => {
-      text += chunk
-      const match = /Local:\s+(http:\S+)/.exec(text)
-      if (match && text.includes("Ready")) found(match[1])
-    }
-    dev.stdout.on("data", read)
-    dev.stderr.on("data", read)
-    dev.once("close", () => failed(new Error(text)))
-  })
   browser = await chromium.launch({ args: ["--force-device-scale-factor=2"] })
   const page = await browser.newPage({ viewport: SIZE, deviceScaleFactor: 2 })
   await page.addInitScript(() => {

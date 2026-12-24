@@ -1,4 +1,5 @@
-import type { TargetChange } from "../runtime/types"
+import { isClear } from "../runtime/css"
+import { actionOf, type TargetChange } from "../runtime/types"
 import {
   blockCover,
   measureText,
@@ -9,7 +10,7 @@ import {
   type TextMetrics,
 } from "./facsimile"
 import type { Stage } from "./root"
-import type { Clock } from "./timing"
+import { EASE_BOTH, SLOW_ACT, SLOW_REACH, type Clock } from "./timing"
 import type { Travel } from "./travel"
 
 /** Splitting these would break shaping or visual order. */
@@ -38,7 +39,7 @@ function canSpill(target: Element, text: string, { content, align }: TextMetrics
   const right = content.x + content.width
   const extra = ruler.measureText(text).width - content.width
   if (extra <= 0) return false
-  const plain = /^(transparent|rgba\(0, 0, 0, 0\))$/.test(style.backgroundColor)
+  const plain = isClear(style.backgroundColor)
   return [0.25, 0.5, 1].every((part) => {
     const hit = document.elementFromPoint(right + extra * part + 1, content.y + content.height / 2)
     return hit === target || (plain && hit !== null && hit.contains(target))
@@ -66,7 +67,7 @@ export function cover(
 }
 
 /** The earlier value of a text node, where one was seen to change. */
-export type OldText = (node: Text) => string | undefined
+type OldText = (node: Text) => string | undefined
 
 const canSplit = (units: string[] | null): units is string[] =>
   units !== null && units.length <= MAX_GRAPHEMES
@@ -91,34 +92,16 @@ export async function playText(
   travel?: Travel,
   oldOf?: OldText,
 ) {
-  const text = change.actions.find((action) => action.kind === "text")
-  if (text?.kind !== "text") return
+  const text = actionOf(change, "text")
+  if (!text) return
   const { before, after } = text
   const units = graphemes(after)
   const covered = canSplit(units) ? cover(target, before) : null
   const box = target.getBoundingClientRect()
 
   if (!covered || !units) {
-    // Text of several lines, or in a script that cannot be split, is not typed. The old
-    // text fades into the new one, or only the outline and pointer show where it is.
     const block = blockCover(target, before, change.before.rect.height, oldOf)
-    if (block) stage.proxies.append(block)
-    // With the old words in place, the outline starts around them and follows the new ones.
-    const { width, height } = change.before.rect
-    const from = block ? { x: box.x, y: box.y, width, height } : box
-    await stage.cursor.moveTo(box.left + Math.min(24, box.width / 2), box.top + 8, 300, clock)
-    stage.selection.show(from, true)
-    await clock.wait(150)
-    await Promise.all([
-      stage.selection.moveTo(from, box, 500, clock, "ease-in-out"),
-      travel?.run(clock, 500, "ease-in-out"),
-      block
-        ? clock.animate(block, [{ opacity: 1 }, { opacity: 0 }], 500, "ease-in-out")
-        : clock.wait(500),
-    ])
-    block?.remove()
-    await stage.selection.fade(clock)
-    return
+    return crossfade(stage, box, change, block, clock, travel)
   }
 
   const { mask, line, old, origin } = covered
@@ -127,7 +110,7 @@ export async function playText(
 
   const oldBox = old.getBoundingClientRect()
   const baseline = glyphs.y + glyphs.height * 0.72
-  await stage.cursor.moveTo(Math.max(oldBox.left, content.x), baseline, 300, clock)
+  await stage.cursor.moveTo(Math.max(oldBox.left, content.x), baseline, SLOW_REACH, clock)
   old.className = "marked"
   stage.selection.show(box)
   await Promise.all([
@@ -148,7 +131,7 @@ export async function playText(
 
   const duration = after.length > LONG_TEXT ? 800 : 500
   const started = performance.now()
-  void travel?.run(clock, duration, "ease-in-out").catch(() => {})
+  void travel?.run(clock, duration, EASE_BOTH).catch(() => {})
   for (let count = 0; count <= units.length; count++) {
     shown.textContent = units.slice(0, count).join("")
     rest.textContent = units.slice(count).join("")
@@ -166,4 +149,35 @@ export async function playText(
   await clock.wait(100)
   mask.remove()
   await stage.selection.fade(clock, 100)
+}
+
+/**
+ * Text of several lines, or in a script that cannot be split, is not typed. The old text
+ * fades into the new one, or only the outline and pointer show where it is.
+ */
+async function crossfade(
+  stage: Stage,
+  box: DOMRect,
+  change: TargetChange,
+  block: HTMLElement | null,
+  clock: Clock,
+  travel?: Travel,
+) {
+  if (block) stage.proxies.append(block)
+  // With the old words in place, the outline starts around them and follows the new ones.
+  const { width, height } = change.before.rect
+  const from = block ? { x: box.x, y: box.y, width, height } : box
+  const x = box.left + Math.min(24, box.width / 2)
+  await stage.cursor.moveTo(x, box.top + 8, SLOW_REACH, clock)
+  stage.selection.show(from, true)
+  await clock.wait(150)
+  await Promise.all([
+    stage.selection.moveTo(from, box, SLOW_ACT, clock, EASE_BOTH),
+    travel?.run(clock, SLOW_ACT, EASE_BOTH),
+    block
+      ? clock.animate(block, [{ opacity: 1 }, { opacity: 0 }], SLOW_ACT, EASE_BOTH)
+      : clock.wait(SLOW_ACT),
+  ])
+  block?.remove()
+  await stage.selection.fade(clock)
 }

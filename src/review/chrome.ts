@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { WebSocket } from "ws"
 import { UserError } from "../cli/project"
+import { messageOf } from "../shared/errors"
 
 const START_TIMEOUT = 30_000
 
@@ -38,6 +39,14 @@ export function findChrome(given = process.env.CHROME_PATH): string {
   return found
 }
 
+function discardProfile(folder: string) {
+  try {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  } catch {
+    // A helper process of the browser still writes there. The system empties this place itself.
+  }
+}
+
 const closedEarly = () =>
   new UserError(
     "The browser was closed before the review was done. If nobody closed it, another program on this computer may end browsers without a window. Try another one with --browser.",
@@ -62,6 +71,10 @@ export class Tab {
     return this.browser.send(method, params, this.session) as Promise<Result>
   }
 
+  get gone(): Promise<never> {
+    return this.browser.gone
+  }
+
   on<Params>(event: string, listener: (params: Params) => void): () => void {
     const all = this.listeners.get(event) ?? new Set()
     this.listeners.set(event, all.add(listener))
@@ -81,7 +94,7 @@ export class Tab {
         exceptionDetails?: { text: string; exception?: { description?: string } }
       }>("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
     } catch (error) {
-      const text = error instanceof Error ? error.message : String(error)
+      const text = messageOf(error)
       if (/context|navigated|Promise was collected/i.test(text)) throw new PageGone(text)
       throw error
     }
@@ -97,6 +110,8 @@ export class Chrome {
   private tabs = new Map<string, Tab>()
   private waiting = new Map<number, Waiting>()
   private calls = 0
+  /** Rejects when the browser goes away, for whoever waits for something else than a reply. */
+  readonly gone: Promise<never>
 
   private constructor(
     private child: ChildProcess,
@@ -115,9 +130,11 @@ export class Chrome {
       if (error) call?.reject(new Error(error.message))
       else call?.resolve(result ?? {})
     })
+    this.gone = new Promise((_, reject) => socket.once("close", () => reject(closedEarly())))
+    this.gone.catch(() => {})
     socket.on("error", () => {})
     socket.on("close", () => {
-      for (const { reject } of this.waiting.values()) reject(closedEarly())
+      for (const call of this.waiting.values()) call.reject(closedEarly())
       this.waiting.clear()
     })
   }
@@ -151,12 +168,15 @@ export class Chrome {
         child.kill()
         await closed
       }
-      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      discardProfile(profile)
     }
     try {
       const address = await new Promise<string>((resolve, reject) => {
         let output = ""
-        const fail = () => reject(new UserError(`The browser did not start.\n${output.trim()}`))
+        const fail = () => {
+          clearTimeout(timer)
+          reject(new UserError(`The browser did not start.\n${output.trim()}`))
+        }
         const timer = setTimeout(fail, START_TIMEOUT)
         child.once("error", fail)
         child.once("exit", fail)
@@ -218,6 +238,6 @@ export class Chrome {
       clearTimeout(timer)
     }
     socket.terminate()
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    discardProfile(profile)
   }
 }

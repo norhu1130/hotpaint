@@ -1,0 +1,90 @@
+name: Hotpaint
+description: Shows in a pull request how the pages of your app change, as an animation with a list and pictures.
+author: norhu1130
+branding:
+  icon: mouse-pointer
+  color: orange
+
+inputs:
+  pages:
+    description: Paths to compare, separated by commas or spaces.
+    default: /
+  base:
+    description: Branch or commit to compare with. Defaults to the target of the pull request.
+  before:
+    description: Address of the old version, when it is running already. Nothing is checked out or started for it.
+  after:
+    description: Address of the new version, such as a preview deployment. Nothing is started for it.
+  size:
+    description: Size of the browser window.
+    default: 1280x800
+  install:
+    description: Command that installs the packages of the old version. Defaults to what the lockfile says.
+  start:
+    description: Command that starts the app on the port in $PORT. Next.js and Vite need none.
+  browser:
+    description: Path of Chrome. Defaults to the one of the runner.
+  working-directory:
+    description: Folder of the app, when it is not at the top of the repository.
+    default: .
+  comment:
+    description: "Write the result as a comment into the pull request. Needs `pull-requests: write`."
+    default: "true"
+  image-branch:
+    description: "Branch that keeps the pictures for the comment, such as hotpaint-images. Only for public repositories. Needs `contents: write`. Without it the comment links to the report."
+  version:
+    description: Version of the package, or the path of a tarball. Defaults to the one that belongs to this action.
+  token:
+    description: Token for the comment and the pictures.
+    default: ${{ github.token }}
+
+outputs:
+  report:
+    description: Folder of the report.
+    value: ${{ steps.review.outputs.report }}
+  report-url:
+    description: Address of the uploaded report.
+    value: ${{ steps.upload.outputs.artifact-url }}
+
+runs:
+  using: composite
+  steps:
+    # Inputs go through the environment, never into the text of a script.
+    - id: review
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/action/run.mjs"
+      env:
+        INPUT_PAGES: ${{ inputs.pages }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_BEFORE: ${{ inputs.before }}
+        INPUT_AFTER: ${{ inputs.after }}
+        INPUT_SIZE: ${{ inputs.size }}
+        INPUT_INSTALL: ${{ inputs.install }}
+        INPUT_START: ${{ inputs.start }}
+        INPUT_BROWSER: ${{ inputs.browser }}
+        INPUT_FOLDER: ${{ inputs.working-directory }}
+        INPUT_VERSION: ${{ inputs.version }}
+        JOB_INDEX: ${{ strategy.job-index }}
+    - id: upload
+      if: steps.review.outputs.report != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: hotpaint-review-${{ steps.review.outputs.key }}
+        path: ${{ steps.review.outputs.report }}
+        overwrite: true
+    # Without a report it marks the comment of an earlier run as outdated.
+    - if: steps.review.outputs.key != ''
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/action/comment.mjs"
+      env:
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_IMAGE_BRANCH: ${{ inputs.image-branch }}
+        INPUT_FOLDER: ${{ inputs.working-directory }}
+        KEY: ${{ steps.review.outputs.key }}
+        REPORT: ${{ steps.review.outputs.report }}
+        REPORT_URL: ${{ steps.upload.outputs.artifact-url }}
+    # The result is told first, and only then does the job fail.
+    - if: steps.review.outputs.status != '0'
+      shell: bash
+      run: exit 1

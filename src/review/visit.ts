@@ -1,5 +1,6 @@
-import type { Reading } from "./compare"
+import { UserError } from "../cli/project"
 import { PageGone, type Chrome, type Tab } from "./chrome"
+import type { Reading } from "./compare"
 import { develop, film, type Size } from "./film"
 
 const LOAD_TIMEOUT = 90_000
@@ -37,14 +38,22 @@ async function load(tab: Tab, url: string): Promise<Loaded> {
     })
     timer = setTimeout(() => {
       stop()
-      reject(new Error(`${url} did not load within ${LOAD_TIMEOUT / 1000} seconds.`))
+      reject(new UserError(`${url} did not load within ${LOAD_TIMEOUT / 1000} seconds.`))
     }, LOAD_TIMEOUT)
   })
   loaded.catch(() => {})
   try {
-    const { errorText } = await tab.send<{ errorText?: string }>("Page.navigate", { url })
+    const { errorText, loaderId } = await tab.send<{ errorText?: string; loaderId?: string }>(
+      "Page.navigate",
+      { url },
+    )
+    // Going to a part of the page that is open already loads nothing.
+    if (!errorText && !loaderId) await tab.send("Page.reload")
+    // What Chrome says of an error status that comes without a page.
+    if (errorText === "net::ERR_HTTP_RESPONSE_CODE_FAILURE")
+      return { problem: "answers with an error and without a page", path: "" }
     if (errorText) return { problem: `could not be opened: ${errorText}`, path: "" }
-    await loaded
+    await Promise.race([loaded, tab.gone])
   } finally {
     clearTimeout(timer)
   }
@@ -59,6 +68,13 @@ async function load(tab: Tab, url: string): Promise<Loaded> {
   const problem =
     status >= 400 ? `answers with status ${status}` : broken ? "does not compile" : null
   return { problem, path }
+}
+
+/** Where a page really is, seen from the address of its version. */
+function placeIn(site: string, path: string): string {
+  const base = new URL(site).pathname.replace(/\/$/, "")
+  if (path === base) return "/"
+  return path.startsWith(`${base}/`) ? path.slice(base.length) : path
 }
 
 /** Load a page and do something with it, again when it reloads itself in between. */
@@ -77,7 +93,8 @@ async function visit<Result>(
 
 async function picture(tab: Tab, { width }: Size): Promise<Buffer> {
   const height = await tab.run<number>(
-    "Math.max(innerHeight, Math.ceil(document.documentElement.getBoundingClientRect().height))",
+    // An answer without a page, such as a bare status, has no element at all.
+    "Math.max(innerHeight, Math.ceil(document.documentElement?.getBoundingClientRect().height ?? 0))",
   )
   const { data } = await tab.send<{ data: string }>("Page.captureScreenshot", {
     format: "webp",
@@ -86,6 +103,39 @@ async function picture(tab: Tab, { width }: Size): Promise<Buffer> {
     clip: { x: 0, y: 0, width, height: Math.min(height, MAX_HEIGHT), scale: 1 },
   })
   return Buffer.from(data, "base64")
+}
+
+export type Login = { origin: string; username: string; password: string }
+
+/**
+ * Gives a user name and password to the servers they are for, when these ask. In the address
+ * they would keep the page from loading anything, because `fetch` refuses such an address.
+ */
+export async function signIn(tab: Tab, logins: Login[]) {
+  if (logins.length === 0) return
+  const asked = new Set<string>()
+  const answer = (method: string, params: object) =>
+    // The page may have given up on the request.
+    void tab.send(method, params).catch(() => {})
+  tab.on<{ requestId: string }>("Fetch.requestPaused", ({ requestId }) =>
+    answer("Fetch.continueRequest", { requestId }),
+  )
+  tab.on<{ requestId: string; authChallenge: { source?: string; origin: string } }>(
+    "Fetch.authRequired",
+    ({ requestId, authChallenge: { source, origin } }) => {
+      const login = logins.find((known) => known.origin === origin && source !== "Proxy")
+      // Asked again, the server did not accept it, and its answer is what there is to see.
+      const again = asked.has(requestId)
+      asked.add(requestId)
+      const { username, password } = login ?? {}
+      const authChallengeResponse =
+        login && !again
+          ? { response: "ProvideCredentials", username, password }
+          : { response: "CancelAuth" }
+      answer("Fetch.continueWithAuth", { requestId, authChallengeResponse })
+    },
+  )
+  await tab.send("Fetch.enable", { handleAuthRequests: true })
 }
 
 /** A tab in which every page gets `script` before its own code. */
@@ -137,10 +187,12 @@ export async function review(
   const notes: string[] = []
   if (before.problem) notes.push(`The old version ${before.problem}.`)
   if (after.problem) notes.push(`The new version ${after.problem}.`)
-  if (!before.problem && !after.problem && before.path !== after.path)
-    notes.push(`The old version leads to ${before.path}, the new one to ${after.path}.`)
-  else if (!after.problem && after.path !== page && !page.includes("#"))
-    notes.push(`The page leads to ${after.path}, which is what is shown here.`)
+  const asked = new URL(page, "http://localhost")
+  const [from, to] = [placeIn(sites.before, before.path), placeIn(sites.after, after.path)]
+  if (!before.problem && !after.problem && from !== to)
+    notes.push(`The old version leads to ${from}, the new one to ${to}.`)
+  else if (!after.problem && to !== asked.pathname + asked.search)
+    notes.push(`The page leads to ${to}, which is what is shown here.`)
   const result: Review = {
     page,
     before: before.problem ? null : before.picture,

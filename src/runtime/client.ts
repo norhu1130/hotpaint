@@ -55,21 +55,20 @@ async function main() {
 
   const start = (resumed = false) => {
     overlay.setStatus("DOM only")
-    const watcher = new Observer(
-      player,
-      (line) => overlay.note(line),
-      (seq) => connection?.seen(seq),
+    const watcher = new Observer(player, {
+      log: (line) => overlay.note(line),
+      seen: (seq) => connection?.seen(seq),
       resumed,
-      (offer) =>
+      offer: (offer) =>
         overlay.setMissed(offer, {
           next: () => void watcher.showMissed(),
           all: () => void watcher.tour.start(),
           stop: () => watcher.stopTour(),
           dismiss: () => watcher.dismissMissed(),
         }),
-    )
+    })
     observer = watcher
-    void watcher.start()
+    watcher.start()
     if (!PORT || !RUN) return overlay.note("no bridge: start the app with `hotpaint dev`")
     connection = new Connection(PORT, RUN, {
       state(state) {

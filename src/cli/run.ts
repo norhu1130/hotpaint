@@ -2,7 +2,7 @@ import { spawn } from "node:child_process"
 import { constants } from "node:os"
 import { basename } from "node:path"
 import { deliver, findApp } from "../hooks/deliver"
-import { aliasOf } from "../hooks/reduce"
+import { aliasOf } from "../server/alias"
 import { RUN_TOOL } from "../server/owners"
 import { isAgent } from "../shared/agents"
 import type { Phase } from "../shared/protocol"
@@ -27,7 +27,7 @@ export async function runAgent(
   const called = basename(program).replace(/\.(exe|cmd|bat)$/i, "")
   const agent = as ?? COMMANDS[called] ?? called
   if (!isAgent(agent))
-    throw new UserError(`"${agent}" cannot be shown as a name. Give a short one with --as.`)
+    throw new UserError(`"${String(agent)}" cannot be shown as a name. Give a short one with --as.`)
 
   const tell = async (phase: Phase) => {
     const app = findApp([folder])

@@ -1,11 +1,12 @@
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import { dirname, join, posix } from "node:path"
+import { closeBridge, openBridge } from "../cli/open"
 import type { Bridge } from "../server/bridge"
-import { closeBridge, openBridge } from "../server/open"
+import { messageOf } from "../shared/errors"
 
 /** The parts of Vite that are used here. Its own types would tie Hotpaint to one version. */
-type Config = { root: string; base: string; configFile?: string }
+type Config = { root: string; base: string }
 type DevServer = {
   config: Config
   httpServer: Pick<Server, "address" | "on" | "listening"> | null
@@ -41,6 +42,17 @@ function acquire(root: string) {
   return { bridge: entry.bridge, release }
 }
 
+/**
+ * The folder with the package.json of the app, where agents and `hotpaint` work. The root of
+ * Vite can be a folder in it, and its config can be anywhere.
+ */
+function appFolder(root: string): string {
+  for (let folder = root; ; folder = dirname(folder)) {
+    if (existsSync(join(folder, "package.json"))) return folder
+    if (dirname(folder) === folder) return root
+  }
+}
+
 /** The client as Next.js would compile it, with the address of the bridge filled in. */
 function clientFor(bridge: Bridge): string {
   return readFileSync(join(__dirname, "client.js"), "utf8")
@@ -61,14 +73,14 @@ export default function hotpaint() {
       const { config, httpServer } = server
       // Vitest starts a server with the same config, and a server inside another has no port.
       if (!httpServer || process.env.VITEST) return
-      const root = config.configFile ? dirname(config.configFile) : config.root
+      const root = appFolder(config.root)
       const { bridge: opening, release } = acquire(root)
       let bridge: Bridge | null
       try {
         bridge = await opening
       } catch (error) {
         await release()
-        console.warn(`[hotpaint] Off: ${error instanceof Error ? error.message : String(error)}`)
+        console.warn(`[hotpaint] Off: ${messageOf(error)}`)
         return
       }
       if (!bridge) return release()
@@ -93,7 +105,7 @@ export default function hotpaint() {
      * Vite is about to update the page and waits for this. The page has to hear of the edit
      * first, or the new look shows for a moment before the cue begins with the old one.
      */
-    async handleHotUpdate({ file, read }: { file: string; read(): string | Promise<string> }) {
+    async handleHotUpdate({ file, read }: { file: string; read: () => string | Promise<string> }) {
       if (!active) return
       // Waits until an editor that empties a file first has written it.
       try {

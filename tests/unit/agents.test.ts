@@ -1,15 +1,16 @@
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, test } from "vitest"
 import { pickAgents, TARGETS, usedAgents } from "../../src/cli/agents"
 import { addHooks, isEmptyObject, missingHookKeys, removeHooks } from "../../src/cli/managed"
-import { fileAlias, reduceHook } from "../../src/hooks/reduce"
+import { reduceHook } from "../../src/hooks/reduce"
+import { fileAlias } from "../../src/server/alias"
 import { Owners, RUN_TOOL } from "../../src/server/owners"
 import { isAgent, nameOf } from "../../src/shared/agents"
 import { parseHook, type HookV2 } from "../../src/shared/protocol"
+import { tempFolder } from "./folder"
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), "hotpaint agents ")))
+const root = tempFolder("agents")
 const context = { root, run: "run", token: "token", now: 1000 }
 const page = fileAlias("token", "app/page.tsx")
 const patch = (...files: string[]) =>
@@ -87,7 +88,7 @@ describe("what each agent sends", () => {
     ["gemini", { hook_event_name: "BeforeTool", session_id: "s", tool_name: "read_file" }, null],
   ]
   for (const [agent, payload, expected] of cases)
-    test(`${agent}: ${payload.hook_event_name ?? payload.hookEventName}`, () => {
+    test(`${agent}: ${String(payload.hook_event_name ?? payload.hookEventName)}`, () => {
       const hook = reduceHook(payload, { ...context, agent })
       if (!expected) return expect(hook).toBeNull()
       expect(hook).toMatchObject({ agent, ...expected })

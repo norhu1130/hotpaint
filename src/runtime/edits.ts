@@ -13,7 +13,7 @@ export const MAX_FOCAL = 6
  * direct: the element itself was rewritten, not merely pushed around by another one.
  * visual: it looks different after the edit, and nothing more is known.
  */
-export type Level = "explained" | "direct" | "visual"
+type Level = "explained" | "direct" | "visual"
 const RANK: Record<Level, number> = { visual: 0, direct: 1, explained: 2 }
 
 export type Edit = {
@@ -90,7 +90,7 @@ export function authorOf(
   return (named ?? theirs[0])?.owner ?? null
 }
 
-export type Choice = {
+type Choice = {
   /** The ones to show at once. */
   changes: TargetChange[]
   /** Also those beyond the limit. */

@@ -1,9 +1,9 @@
-import { createHmac } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { aliasOf, fileAlias } from "../server/alias"
+import { isHidden, kindOf } from "../server/files"
 import { isAgent } from "../shared/agents"
 import { MAX_SPAN, type HookV2, type Phase } from "../shared/protocol"
-import { isHidden, kindOf } from "../server/watch"
 
 /** Names of the same moments in different agents. */
 const PHASES = new Map<string, Phase>([
@@ -70,15 +70,9 @@ const READS = new Set([
   "ask_user",
 ])
 /** Where tools keep the path of the one file they write. */
-const PATHS = ["file_path", "notebook_path", "filePath", "path", "Path", "target_file"]
-
-/** The same on both sides: the hook names a file this way and the bridge its own changes. */
-export const fileAlias = (token: string, file: string) =>
-  createHmac("sha256", token).update(`file:${file}`).digest("base64url").slice(0, 16)
-
-/** A name that says nothing about what it stands for, and that only this run can repeat. */
-export const aliasOf = (token: string, value: string) =>
-  createHmac("sha256", token).update(value).digest("base64url").slice(0, 16)
+const FILE_PATHS = ["file_path", "notebook_path"]
+/** The same in the tools of an agent itself. In an MCP tool these can be any path. */
+const PATHS = [...FILE_PATHS, "filePath", "path", "Path", "target_file"]
 
 const asString = (value: unknown) => (typeof value === "string" && value !== "" ? value : null)
 
@@ -189,7 +183,7 @@ export function reduceHook(
   const cwd = asString(input.cwd) ?? root
 
   // A tool with a file path writes that file and nothing else.
-  const known = tool.startsWith("mcp") ? PATHS.slice(0, 2) : PATHS
+  const known = tool.startsWith("mcp") ? FILE_PATHS : PATHS
   const path =
     known.map((name) => asString(toolInput[name])).find((value) => value !== null) ??
     patchedFile(tool, toolInput)

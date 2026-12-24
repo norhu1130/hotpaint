@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { describe, expect, test } from "vitest"
-import { findManager } from "../../src/cli/packages"
+import { afterEach, describe, expect, test, vi } from "vitest"
+import { environmentFor, findManager } from "../../src/cli/packages"
+import { tempFolder } from "./folder"
 
 function project(files: Record<string, string>) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "hotpaint-packages-")))
+  const root = tempFolder("packages")
   for (const [file, text] of Object.entries({ ".git/HEAD": "", ...files })) {
     mkdirSync(dirname(join(root, file)), { recursive: true })
     writeFileSync(join(root, file), text)
@@ -37,7 +37,7 @@ describe("package manager", () => {
     expect(nameIn(join(outer, "inner"))).toBe("npm")
   })
   test("a lockfile in the home folder says nothing", () => {
-    const home = realpathSync(mkdtempSync(join(tmpdir(), "hotpaint-home-")))
+    const home = tempFolder("home")
     writeFileSync(join(home, "yarn.lock"), "")
     mkdirSync(join(home, "app"))
     expect(nameIn(join(home, "app"), { home })).toBe("npm")
@@ -55,4 +55,17 @@ describe("package manager", () => {
   test("Yarn Plug'n'Play is refused", () => {
     expect(nameIn(project({ "yarn.lock": "", ".pnp.cjs": "" }))).toContain("Plug'n'Play")
   })
+})
+
+afterEach(() => vi.unstubAllEnvs())
+
+test("only npm gets the settings that `npm exec` hands down", () => {
+  vi.stubEnv("npm_config_registry", "https://registry.test")
+  vi.stubEnv("HOTPAINT_OTHER", "stays")
+  expect(environmentFor("npm")).toMatchObject({ npm_config_registry: "https://registry.test" })
+  for (const name of ["pnpm", "yarn", "bun"] as const) {
+    const env = environmentFor(name)
+    expect(Object.keys(env).filter((key) => key.startsWith("npm_"))).toEqual([])
+    expect(env.HOTPAINT_OTHER).toBe("stays")
+  }
 })

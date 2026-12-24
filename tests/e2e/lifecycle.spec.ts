@@ -1,5 +1,3 @@
-import { expect } from "@playwright/test"
-import { test } from "./base"
 import { createHash } from "node:crypto"
 import {
   chmodSync,
@@ -13,7 +11,9 @@ import {
 } from "node:fs"
 import { createServer } from "node:net"
 import { join, relative } from "node:path"
+import { expect } from "@playwright/test"
 import { discoveryPath, readDiscovery } from "../../src/server/discovery"
+import { test } from "./base"
 import { copyApp, hotpaintDev, mustRun, CLEAN, run, serve, TARBALL, WORK } from "./consumer"
 
 test.setTimeout(180_000)
@@ -338,6 +338,7 @@ test("G3 production contains no trace of Hotpaint, before and after removal", as
       await page.goto(server.url)
       await page.locator("button", { hasText: "Get started" }).click()
       await expect(page.locator("output")).toHaveText("1")
+      // Long enough for the overlay to appear, if anything of it were left.
       await page.waitForTimeout(1500)
       await expect(page.locator("hotpaint-overlay")).toHaveCount(0)
       expect(sockets).toEqual([])

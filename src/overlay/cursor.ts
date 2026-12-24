@@ -1,5 +1,5 @@
 import { nameOf } from "../shared/agents"
-import { EASE, type Clock } from "./timing"
+import { EASE_BOTH, EASE, type Clock } from "./timing"
 
 const WIDTH = 22
 const HEIGHT = 26
@@ -78,7 +78,7 @@ export class Cursor {
       svg,
       [{ transform: "scale(1)" }, { transform: "scale(.86)" }, { transform: "scale(1)" }],
       150,
-      "ease-in-out",
+      EASE_BOTH,
     )
   }
 

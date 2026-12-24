@@ -1,4 +1,6 @@
 import {
+  actionsOf,
+  actionOf,
   familyOf,
   JOIN,
   PAGE_UID,
@@ -24,13 +26,10 @@ export type Recipe =
   | "sweep"
   | "standback"
 
-const stylesOf = (change: TargetChange) =>
-  change.actions.flatMap((action) => (action.kind === "style" ? [action] : []))
-
 /** One target gets one cue. The most specific explanation of what happened wins. */
 export function recipeOf(change: TargetChange): Recipe {
   const kinds = new Set(change.actions.map((action) => action.kind))
-  const styles = stylesOf(change)
+  const styles = actionsOf(change, "style")
   const families = new Set(styles.map((action) => familyOf(action.property)))
   if (change.uid === PAGE_UID) return "page"
   if (kinds.has("text")) return "text"
@@ -47,15 +46,6 @@ export function recipeOf(change: TargetChange): Recipe {
   if (kinds.has("resize")) return "resize"
   if (families.has("sweep")) return "sweep"
   return "standback"
-}
-
-const FAMILY_OF_RECIPE: Partial<Record<Recipe, string>> = {
-  transform: "transform",
-  spacing: "spacing",
-  restyle: "restyle",
-  morph: "morph",
-  sweep: "sweep",
-  standback: "standback",
 }
 
 const NAMES: Record<StyleName, string> = {
@@ -124,12 +114,11 @@ export function noteOf(
   if (recipe === "leave") return ["removed"]
   if (recipe === "reflow") return ["layout"]
   if (recipe === "resize") {
-    const resize = change.actions.find((action) => action.kind === "resize")
-    return resize?.kind === "resize" ? [`size ${size(resize.from)} → ${size(resize.to)}`] : null
+    const resize = actionOf(change, "resize")
+    return resize ? [`size ${size(resize.from)} → ${size(resize.to)}`] : null
   }
-  const styles = stylesOf(change)
-  const action =
-    styles.find((style) => familyOf(style.property) === FAMILY_OF_RECIPE[recipe]) ?? styles[0]
+  const styles = actionsOf(change, "style")
+  const action = styles.find((style) => familyOf(style.property) === recipe) ?? styles[0]
   if (!action) return null
   const { property, from, to } = action
   const name = memberOf(property, from, to)

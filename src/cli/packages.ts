@@ -4,7 +4,7 @@ import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { readText, type PackageJson } from "./project"
 
-export type ManagerName = "npm" | "pnpm" | "yarn" | "bun"
+type ManagerName = "npm" | "pnpm" | "yarn" | "bun"
 export type Manager = {
   name: ManagerName
   /** Files that an install may change, wherever this manager keeps them. */
@@ -28,7 +28,7 @@ const parsePackage = (folder: string): (PackageJson & Record<string, unknown>) |
 }
 
 /** The project, and the folders around it up to its repository. In a workspace the lockfile is there. */
-function foldersOf(root: string, home: string): string[] {
+function foldersUpFrom(root: string, home: string): string[] {
   const folders = [root]
   for (let folder = root; !existsSync(join(folder, ".git"));) {
     const parent = dirname(folder)
@@ -43,7 +43,7 @@ export function findManager(
   root: string,
   { home = homedir(), agent = process.env.npm_config_user_agent } = {},
 ): Manager | { problem: string } {
-  const folders = foldersOf(root, home)
+  const folders = foldersUpFrom(root, home)
   const found = (name: ManagerName): Manager | { problem: string } => {
     if (name === "yarn" && folders.some((folder) => existsSync(join(folder, ".pnp.cjs"))))
       return {
@@ -71,14 +71,19 @@ export function findManager(
 
 type Result = { ok: boolean; output: string }
 
-function call(root: string, name: ManagerName, args: string[]): Result {
+/** Our own environment, without what `npm exec` added to it. */
+export function environmentFor(name: ManagerName): NodeJS.ProcessEnv {
   const env = { ...process.env }
-  // `npm exec` hands its own settings down, and the others would take them for theirs.
+  // The other package managers would take npm's settings for theirs.
   if (name !== "npm")
     for (const key of Object.keys(env)) if (key.startsWith("npm_")) delete env[key]
+  return env
+}
+
+function call(root: string, name: ManagerName, args: string[]): Result {
   const result = spawnSync(name, args, {
     cwd: root,
-    env,
+    env: environmentFor(name),
     encoding: "utf8",
     shell: process.platform === "win32",
   })

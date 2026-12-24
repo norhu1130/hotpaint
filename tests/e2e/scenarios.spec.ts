@@ -1,12 +1,11 @@
-import { turnOn } from "./base"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
-import { App, type Sample, center, count, expect, test } from "./app"
+import { named, App, center, count, expect, test } from "./app"
+import { turnOn } from "./base"
 import { copyApp, hotpaintDev, run, serve, TEMPLATE, WORK, type Server } from "./consumer"
 
 const HERO = "app/Hero.tsx"
 const H1 = ["Build faster", "Build something amazing"] as const
-const named = (sample: { tag: string | null }) => sample.tag !== null
 
 test("E01 one host and no cue from hydration or repeated refresh", async ({ app }) => {
   await app.open()
@@ -107,10 +106,7 @@ test("E06 Korean and emoji are revealed by whole graphemes", async ({ app }) => 
 
 test("E07 three changes in one save finish within the queue budget", async ({ app }) => {
   await app.open()
-  const call = { id: randomUUID(), file: HERO, tool: "Write" as const }
-  await app.hook({ ...call, phase: "PreToolUse" })
-  app.write(HERO, [...H1], ["flex-start", "flex-end"], ["#171717", "#4F46E5"])
-  await app.hook({ ...call, phase: "PostToolUse" })
+  await app.rewrite(HERO, [...H1], ["flex-start", "flex-end"], ["#171717", "#4F46E5"])
   const samples = await app.playback()
   const cues = samples.filter((s) => s.outline || s.pointer)
   const length = cues.at(-1)!.t - cues[0]!.t
@@ -150,7 +146,7 @@ test("E09 remounted look-alike buttons never get a pointer", async ({ app }) => 
   await app.hook({ ...call, phase: "PreToolUse" })
   app.write(call.file, ['GENERATION = "a"', 'GENERATION = "b"'], ["flex-start", "flex-end"])
   await app.hook({ ...call, phase: "PostToolUse" })
-  await app.page.waitForFunction(() => !(window as unknown as { old: Element }).old.isConnected)
+  await app.page.waitForFunction(() => !window.old.isConnected)
   const samples = await app.quiet(1500)
   expect(samples.every((s) => !s.pointer && !s.tag)).toBe(true)
 })
@@ -191,8 +187,10 @@ test("E12 page activity and user input are never attributed to Claude", async ({
   await app.hook({ ...call, phase: "PostToolUse" })
   await page.getByLabel("Name").pressSequentially("Ada", { delay: 60 })
   await page.mouse.wheel(0, 300)
+  // Until the effects of the input are over, so that the resize is judged by itself.
   await page.waitForTimeout(700)
   await page.setViewportSize({ width: 900, height: 700 })
+  // Longer than any wrong cue would take to begin.
   await page.waitForTimeout(1500)
   expect(count(await app.samples(), (s) => s.tag || s.pointer)).toBe(0)
   await expect(page.locator("#greeting")).toHaveText("Hello Ada")
@@ -222,6 +220,7 @@ test("E14 a tool that fails or never ends does not own a later edit by hand", as
   expect(count(await app.quiet(800), (s) => s.outline || s.tag || s.pointer)).toBe(0)
   // Claude ends its turn. What the developer saves afterwards is the developer's.
   await app.send("Stop")
+  // The end of the turn has to reach the bridge before the file changes.
   await app.page.waitForTimeout(600)
   app.write(HERO, [...H1])
   await expect(app.page.locator("h1")).toHaveText(H1[1])
@@ -239,21 +238,17 @@ test("E15 the button keeps its state and stays clickable during motion", async (
   const button = page.locator("button", { hasText: "Get started" })
   await button.click()
   await expect(page.locator("output")).toHaveText("1")
+  // The click must be long enough ago that the edit does not count as an effect of it.
   await page.waitForTimeout(1700)
   await app.edit(HERO, ...H1)
   await app.playback()
   await button.click()
   await expect(page.locator("output")).toHaveText("2")
+  // The click must be long enough ago that the edit does not count as an effect of it.
   await page.waitForTimeout(1700)
   const seen = (await app.samples()).length
   await app.edit(HERO, "flex-start", "flex-end")
-  await page.waitForFunction(
-    (from) =>
-      (window as unknown as { samples: { proxy: unknown }[] }).samples
-        .slice(from)
-        .some((s) => s.proxy),
-    seen,
-  )
+  await page.waitForFunction((from) => window.samples.slice(from).some((s) => s.proxy), seen)
   await button.click()
   await expect(page.locator("output")).toHaveText("3")
   await expect
@@ -275,7 +270,7 @@ test("E16 navigation, reload and return rebuild the baseline", async ({ app }) =
   await page.goBack()
   await expect(page.locator("h1")).toHaveText("Build faster")
   await app.quiet(1200)
-  expect(await page.evaluate(() => (window as unknown as { same?: boolean }).same)).toBe(true)
+  expect(await page.evaluate(() => window.same)).toBe(true)
   expect(count(await app.samples(), (s) => s.outline || s.tag)).toBe(0)
   await page.reload()
   await expect(app.chip).toHaveText("Hotpaint · Connected")
@@ -299,6 +294,7 @@ test("E17a pause by keyboard stops everything and survives a reload", async ({ a
   await expect(app.chip).toHaveText("Hotpaint · Paused")
   await app.chip.click()
   await expect(app.chip).toHaveText("Hotpaint · Connected")
+  // The click must be long enough ago that the edit does not count as an effect of it.
   await app.page.waitForTimeout(1700)
   await app.edit(HERO, H1[1], "Build again")
   expect(count(await app.playback(), named)).toBe(1)
@@ -319,10 +315,9 @@ test("E17b reduced motion shows a stationary outline", async ({ app }) => {
 test("E17c Escape clears a running cue at once", async ({ app }) => {
   await app.open()
   await app.edit(HERO, ...H1)
-  await app.page.waitForFunction(
-    () => (window as unknown as { samples: { marked: unknown }[] }).samples.at(-1)!.marked,
-  )
+  await app.page.waitForFunction(() => window.samples.at(-1)!.marked)
   await app.page.keyboard.press("Escape")
+  // One or two frames, in which the overlay is emptied.
   await app.page.waitForTimeout(50)
   const samples = await app.quiet(800)
   expect(samples.every((s) => !s.outline && !s.pointer && !s.tag && s.proxies === 0)).toBe(true)
@@ -342,6 +337,7 @@ test("E18 a lost bridge and a bare next dev leave the page working", async ({ br
   const exercise = async (app: App, from: string, to: string) => {
     await app.page.locator("button", { hasText: "Get started" }).click()
     await expect(app.page.locator("output")).toHaveText("1")
+    // Shortly after the click, where a change can be an effect of either.
     await app.page.waitForTimeout(800)
     await app.edit(HERO, from, to)
     await expect(app.page.locator("h1")).toHaveText(to)
@@ -407,6 +403,7 @@ test("E22 one command that changes the numbers in four rows plays all four at on
   app,
 }) => {
   await app.open("/list")
+  // Long enough to tell what runs on this page by itself.
   await app.page.waitForTimeout(3000)
   const file = "app/list/page.tsx"
   for (const [from, to] of [
@@ -417,7 +414,7 @@ test("E22 one command that changes the numbers in four rows plays all four at on
     await app.shell(`sed -i.bak 's/at ${from} pm/at ${to} pm/' ${file} && rm ${file}.bak`, file)
     await expect(app.page.locator("li p").first()).toHaveText(`Bread at ${to} pm`)
     await app.page.waitForFunction((seen) => {
-      const { samples } = window as unknown as { samples: Sample[] }
+      const { samples } = window
       const start = samples.findIndex((s, i) => i >= seen && s.tag)
       return start > 0 && samples.slice(start + 30).some((s) => !s.tag && s.proxies === 0)
     }, seen)
@@ -434,6 +431,7 @@ test("E22 one command that changes the numbers in four rows plays all four at on
     expect(cue.at(-1)!.t - cue[0]!.t).toBeLessThan(1600)
     // The old text is wider than the new box on the way to 6 pm.
     expect(rows.some((s) => s.clipped)).toBe(false)
+    // A pause between two edits, as an agent makes one.
     await app.page.waitForTimeout(500)
   }
 })
@@ -444,14 +442,14 @@ test("E23 Escape clears every pointer of one edit, and separate edits take turns
   await app.open("/list")
   const file = "app/list/page.tsx"
   await app.shell(`sed -i.bak 's/at 10 pm/tomorrow/' ${file} && rm ${file}.bak`, file)
-  await app.page.waitForFunction(
-    () => (window as unknown as { samples: Sample[] }).samples.at(-1)!.pointers === 4,
-  )
+  await app.page.waitForFunction(() => window.samples.at(-1)!.pointers === 4)
   await app.page.keyboard.press("Escape")
+  // One or two frames, in which the overlay is emptied.
   await app.page.waitForTimeout(50)
   const after = await app.quiet(800)
   expect(after.every((s) => s.pointers === 0 && !s.outline && s.proxies === 0)).toBe(true)
 
+  // Until the place is measured again, which is after everything has come to rest.
   await app.page.waitForTimeout(1200)
   const seen = (await app.samples()).length
   await app.edit(file, "Bread tomorrow", "Bread at noon")
@@ -461,7 +459,7 @@ test("E23 Escape clears every pointer of one edit, and separate edits take turns
   await app.edit(file, "Buns tomorrow", "Buns at noon")
   await expect(app.page.locator("li p").last()).toHaveText("Buns at noon")
   await app.page.waitForFunction((seen) => {
-    const { samples } = window as unknown as { samples: Sample[] }
+    const { samples } = window
     const marked = new Set(
       samples
         .slice(seen)
@@ -489,27 +487,23 @@ test("E36 a command that keeps running after its edit is still shown as Claude's
 
 test("E37 an edit made while the tab was hidden is pointed out on return", async ({ app }) => {
   await app.open()
-  const see = (state: "hidden" | "visible") =>
-    app.page.evaluate((state) => {
-      Object.defineProperty(document, "visibilityState", { get: () => state, configurable: true })
-      document.dispatchEvent(new Event("visibilitychange"))
-    }, state)
   // The terminal covers the browser while Claude works.
-  await see("hidden")
+  await app.turn("hidden")
   await app.edit(HERO, H1[0], H1[1])
   await expect(app.page.locator("h1")).toHaveText(H1[1])
   const away = await app.quiet(1500)
   expect(count(away, (s) => s.outline || s.tag || s.pointer)).toBe(0)
-  await see("visible")
+  await app.turn("visible")
   const samples = await app.playback()
   expect(count(samples, named)).toBe(1)
   // It says where. The old text is not brought back to be typed over.
   expect(samples.every((s) => s.marked === null)).toBe(true)
 
   // Coming back to a page that nobody edited shows nothing.
-  await see("hidden")
+  await app.turn("hidden")
+  // Hidden for a moment, as when somebody looks at another tab.
   await app.page.waitForTimeout(300)
-  await see("visible")
+  await app.turn("visible")
   expect(count(await app.quiet(1200), (s) => s.outline || s.tag)).toBe(0)
 })
 
@@ -520,10 +514,7 @@ test("E49 an item put into a list without keys is shown as the new item", async 
   await app.open("/list")
   const rye = (await app.page.locator("h2", { hasText: "Rye" }).boundingBox())!
   const item = RYE.exec(app.read(LIST))![0]
-  const call = { id: randomUUID(), file: LIST, tool: "Write" as const }
-  await app.hook({ ...call, phase: "PreToolUse" })
-  app.write(LIST, [item, `<li><h2>Wheat</h2><p>Wheat at 9 pm</p></li>${item}`])
-  await app.hook({ ...call, phase: "PostToolUse" })
+  await app.rewrite(LIST, [item, `<li><h2>Wheat</h2><p>Wheat at 9 pm</p></li>${item}`])
   const samples = await app.playback()
   expect(count(samples, named)).toBe(1)
   // React rewrites every later item. None of them is typed: one item is new.
@@ -540,10 +531,7 @@ test("E50 an item taken out of a list without keys is shown as the one that went
 }) => {
   await app.open("/list")
   const rye = (await app.page.locator("h2", { hasText: "Rye" }).boundingBox())!
-  const call = { id: randomUUID(), file: LIST, tool: "Write" as const }
-  await app.hook({ ...call, phase: "PreToolUse" })
-  app.write(LIST, [RYE.exec(app.read(LIST))![0], ""])
-  await app.hook({ ...call, phase: "PostToolUse" })
+  await app.rewrite(LIST, [RYE.exec(app.read(LIST))![0], ""])
   const samples = await app.playback()
   expect(count(samples, named)).toBe(1)
   expect(samples.every((s) => s.marked === null && !s.pointer)).toBe(true)

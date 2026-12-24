@@ -62,7 +62,7 @@ The cursor replays changes that your agent has already made. It does not show wh
 npx hotpaint review main --pages /,/pricing
 ```
 
-This runs your app as it was on `main` next to how it is now, compares the pages, and writes a report: an animation that turns the old version into the new one, a numbered list of the changes, and both pictures. It works with two running addresses as well, whatever they are built with. [How to review](docs/REVIEW.md)
+This runs your app as it was on `main` next to how it is now, compares the pages, and writes a report: an animation that turns the old version into the new one, a numbered list of the changes, and both pictures. It works with two running addresses as well, whatever they are built with. [How to review](docs/REVIEW.md), also [in every pull request](docs/REVIEW.md#in-a-pull-request)
 
 ## Agents
 

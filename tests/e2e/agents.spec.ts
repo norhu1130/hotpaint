@@ -69,7 +69,13 @@ test("E65 an agent without hooks is named while it runs through hotpaint run", a
     process.execPath,
     [
       join(app.dir, "node_modules/hotpaint/dist/cli.cjs"),
-      ...["run", "--as", "aider", "--", "sh", "-c"],
+      // prettier-ignore
+      "run",
+      "--as",
+      "aider",
+      "--",
+      "sh",
+      "-c",
       `sleep 0.5; sed -i.bak 's/Card title/Title by a stranger/' ${PAGE}; rm ${PAGE}.bak; sleep 1; exit 3`,
     ],
     { cwd: app.dir, stdio: "ignore" },

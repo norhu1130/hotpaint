@@ -1,9 +1,10 @@
 import { join } from "node:path"
-import { TARGETS } from "../cli/agents"
-import { hookState } from "../cli/managed"
-import { readText, UserError } from "../cli/project"
-import { startBridge, type Bridge } from "./bridge"
-import { isLive, readDiscovery, removeDiscovery, writeDiscovery } from "./discovery"
+import { startBridge, type Bridge } from "../server/bridge"
+import { isLive, readDiscovery, removeDiscovery, writeDiscovery } from "../server/discovery"
+import { messageOf } from "../shared/errors"
+import { TARGETS } from "./agents"
+import { hookState } from "./managed"
+import { readText, UserError } from "./project"
 
 /** A bridge problem must leave the app usable, so only a duplicate run is fatal. */
 export async function openBridge(root: string): Promise<Bridge | null> {
@@ -23,7 +24,7 @@ export async function openBridge(root: string): Promise<Bridge | null> {
   } catch (error) {
     await bridge?.close()
     if (error instanceof UserError) throw error
-    const reason = error instanceof Error ? error.message : String(error)
+    const reason = messageOf(error)
     console.warn(`[hotpaint] Starting without the events of your agents: ${reason}`)
     return null
   }

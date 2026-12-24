@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { isLive, readDiscovery, readStatus } from "../server/discovery"
-import { CLAUDE, TARGETS, titleOf, usedAgents } from "./agents"
+import { CLAUDE, TARGETS, titleOf, usedAgents, type Target } from "./agents"
 import { appOf } from "./frameworks"
 import { hooksDisabled } from "./init"
 import { hookState } from "./managed"
@@ -15,21 +15,34 @@ const ago = (ms: number) => {
   return seconds < 90 ? `${seconds} s ago` : `${Math.round(seconds / 60)} min ago`
 }
 
-/** Look at a setup without changing anything. Returns false when something has to be fixed. */
-export async function doctor(root: string): Promise<boolean> {
-  let broken = 0
-  const good = (text: string) => console.log(`  ✓ ${text}`)
-  const hint = (text: string) => console.log(`    ${text}`)
-  const open = (text: string, step: string) => {
-    console.log(`  ! ${text}`)
-    hint(step)
-  }
-  const bad = (text: string, step?: string) => {
-    broken++
-    console.log(`  ✗ ${text}`)
-    if (step) hint(step)
+/** Lines of the report, and how many of them ask for something to be fixed. */
+class Report {
+  broken = 0
+
+  good(text: string) {
+    console.log(`  ✓ ${text}`)
   }
 
+  /** Not a mistake, but something is still to do. */
+  open(text: string, step: string) {
+    console.log(`  ! ${text}`)
+    this.hint(step)
+  }
+
+  bad(text: string, step?: string) {
+    this.broken++
+    console.log(`  ✗ ${text}`)
+    if (step) this.hint(step)
+  }
+
+  hint(text: string) {
+    console.log(`    ${text}`)
+  }
+}
+
+/** Look at a setup without changing anything. Returns false when something has to be fixed. */
+export async function doctor(root: string): Promise<boolean> {
+  const report = new Report()
   const pkg = readPackage(root)
   const manager = findManager(root)
   const say = commandsOf("problem" in manager ? "npm" : manager.name)
@@ -37,74 +50,87 @@ export async function doctor(root: string): Promise<boolean> {
 
   console.log("App")
   const app = appOf(root, pkg, say.install)
-  if ("problem" in app) bad(app.problem)
-  else good(`${app.framework.title} ${app.version}`)
-  if ("problem" in manager) bad(manager.problem, "Until then, `init` and `remove` stop.")
-  else good(`Package manager: ${manager.name}`)
+  if ("problem" in app) report.bad(app.problem)
+  else report.good(`${app.framework.title} ${app.version}`)
+  if ("problem" in manager) report.bad(manager.problem, "Until then, `init` and `remove` stop.")
+  else report.good(`Package manager: ${manager.name}`)
 
   const version = installedVersion(root)
-  if (version) good(`hotpaint ${version} is installed`)
-  else bad("hotpaint is not installed", `Run \`${init}\`, or \`${say.install}\`.`)
+  if (version) report.good(`hotpaint ${version} is installed`)
+  else report.bad("hotpaint is not installed", `Run \`${init}\`, or \`${say.install}\`.`)
   for (const { ok, text } of app.framework.inspect(root, pkg))
-    if (ok) good(text)
-    else bad(text, `Run \`${init}\`.`)
+    if (ok) report.good(text)
+    else report.bad(text, `Run \`${init}\`.`)
 
   const discovery = readDiscovery(root)
   const running = discovery !== null && (await isLive(discovery))
   const status = running ? await readStatus(discovery) : null
 
   console.log("\nAgents")
-  const ours = Object.keys(readManifest(root)?.agents ?? {})
-  const used = usedAgents(root)
-  const left: string[] = []
-  for (const target of TARGETS) {
-    const title = titleOf(target)
-    const state = hookState(target, readText(join(root, target.file)))
-    const heard = status?.agents[target.id]
-    const add = `Run \`${init} --agents ${target.id}\`.`
-    if (state === "ready") {
-      if (target.id === CLAUDE.id && hooksDisabled(root))
-        bad(`${title}: hooks are turned off (disableAllHooks)`, "Remove that setting.")
-      else if (heard !== undefined) good(`${title}: last heard ${ago(Date.now() - heard)}`)
-      else if (status) {
-        open(
-          `${title}: hooks are in place, but nothing was heard since the dev server started`,
-          "That is normal until it works on something in this folder.",
-        )
-        if (target.note) hint(target.note)
-      } else {
-        good(`${title}: hooks are in place`)
-        if (target.note) hint(target.note)
-      }
-    } else if (state === "outdated")
-      bad(`${title}: hooks are incomplete or of an earlier version`, add)
-    else if (ours.includes(target.id))
-      bad(
-        state === "conflict"
-          ? `${title}: ${target.file} was edited or cannot be read`
-          : `${title}: hooks are gone from ${target.file}`,
-        state === "conflict" ? "Check that file by hand." : add,
-      )
-    else if (used.includes(target)) left.push(title)
-  }
+  const left = checkAgents(root, report, init, status)
   if (left.length > 0)
-    open(
+    report.open(
       `Not set up: ${left.join(", ")}`,
       `If you use one of them here: \`${init} --agents <name>\`.`,
     )
 
   console.log("\nDev server")
   if (!running)
-    open("Not running", `Start it with \`${say.dev}\` and run this again to test the connection.`)
-  else if (!status) bad("Runs an earlier version of Hotpaint", "Restart it.")
+    report.open(
+      "Not running",
+      `Start it with \`${say.dev}\` and run this again to test the connection.`,
+    )
+  else if (!status) report.bad("Runs an earlier version of Hotpaint", "Restart it.")
   else if (status.tabs === 0)
-    open("Running, but no page is connected", "Open or reload your app in a browser.")
-  else good(`Running, ${status.tabs} ${status.tabs === 1 ? "page" : "pages"} connected`)
+    report.open("Running, but no page is connected", "Open or reload your app in a browser.")
+  else report.good(`Running, ${status.tabs} ${status.tabs === 1 ? "page" : "pages"} connected`)
 
+  const { broken } = report
   console.log(
     broken === 0 ? "\nNothing to fix." : `\n${broken} ${broken === 1 ? "thing" : "things"} to fix.`,
   )
   return broken === 0
+}
+
+type Status = NonNullable<Awaited<ReturnType<typeof readStatus>>>
+
+/** Returns the names of the agents that are used here and not connected. */
+function checkAgents(root: string, report: Report, init: string, status: Status | null): string[] {
+  const ours = Object.keys(readManifest(root)?.agents ?? {})
+  const used = usedAgents(root)
+  const left: string[] = []
+  for (const target of TARGETS) {
+    const title = titleOf(target)
+    const add = `Run \`${init} --agents ${target.id}\`.`
+    const state = hookState(target, readText(join(root, target.file)))
+    if (state === "ready") checkConnected(root, report, target, status)
+    else if (state === "outdated")
+      report.bad(`${title}: hooks are incomplete or of an earlier version`, add)
+    else if (ours.includes(target.id) && state === "conflict")
+      report.bad(
+        `${title}: ${target.file} was edited or cannot be read`,
+        "Check that file by hand.",
+      )
+    else if (ours.includes(target.id))
+      report.bad(`${title}: hooks are gone from ${target.file}`, add)
+    else if (used.includes(target)) left.push(title)
+  }
+  return left
+}
+
+function checkConnected(root: string, report: Report, target: Target, status: Status | null) {
+  const title = titleOf(target)
+  const heard = status?.agents[target.id]
+  if (target.id === CLAUDE.id && hooksDisabled(root))
+    return report.bad(`${title}: hooks are turned off (disableAllHooks)`, "Remove that setting.")
+  if (heard !== undefined) return report.good(`${title}: last heard ${ago(Date.now() - heard)}`)
+  if (status)
+    report.open(
+      `${title}: hooks are in place, but nothing was heard since the dev server started`,
+      "That is normal until it works on something in this folder.",
+    )
+  else report.good(`${title}: hooks are in place`)
+  if (target.note) report.hint(target.note)
 }
 
 /** Found the way the hooks and the bundler find it, so also in the root of a workspace. */

@@ -1,16 +1,17 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest"
+import { describe, expect, test } from "vitest"
 import { align, type Branch } from "../../src/review/align"
 import { compare, describe as inWords, stepsOf, type Reading } from "../../src/review/compare"
 import { animate } from "../../src/review/webp"
-import { STYLE_NAMES, type Snapshot, type StyleName } from "../../src/runtime/types"
+import type { Snapshot } from "../../src/runtime/types"
+import { stylesOf } from "./frames"
 
 type Node = {
   tag: string
   text?: string
   id?: string
   y?: number
-  style?: Partial<Record<StyleName, string>>
+  style?: Partial<Snapshot["styles"]>
   inside?: Node[]
 }
 
@@ -18,8 +19,6 @@ type Node = {
 function load(nodes: Node[], first = 1): Reading {
   let count = first
   const elements: Snapshot[] = []
-  const styles = (own: Node["style"] = {}) =>
-    Object.fromEntries(STYLE_NAMES.map((name) => [name, own[name] ?? ""])) as Snapshot["styles"]
   const visit = (node: Node, slot: number, parentKey: string, ancestor?: string): Branch => {
     const uid = `n${count++}`
     const { tag, text = "", id = "", inside = [] } = node
@@ -36,7 +35,7 @@ function load(nodes: Node[], first = 1): Reading {
       rect,
       scroll: { x: 0, y: 0 },
       pinned: false,
-      styles: styles(node.style),
+      styles: stylesOf(node.style),
       interaction: "",
       visible: true,
       revision: 0,
@@ -46,7 +45,7 @@ function load(nodes: Node[], first = 1): Reading {
     return { uid, tag, id, classes: "", text, inside: children }
   }
   const inside = nodes.map((node, i) => visit(node, i, ""))
-  const page = { ...elements[0]!, uid: "page", tag: "body", text: "", styles: styles() }
+  const page = { ...elements[0]!, uid: "page", tag: "body", text: "", styles: stylesOf() }
   return {
     elements,
     page,
@@ -73,7 +72,7 @@ const card = (title: string, padding = "8px"): Node => ({
 })
 
 describe("align", () => {
-  it("pairs like boxes in order, although nothing tells them apart but their contents", () => {
+  test("pairs like boxes in order, although nothing tells them apart but their contents", () => {
     const before = load([card("One"), card("Two"), card("Three")])
     const after = load([card("New"), card("One"), card("Two"), card("Three")], 50)
     const pairs = align(before.outline, after.outline)
@@ -84,7 +83,7 @@ describe("align", () => {
     )
   })
 
-  it("finds an element that moved into another container by its words", () => {
+  test("finds an element that moved into another container by its words", () => {
     const before = load([{ tag: "nav", inside: [{ tag: "a", text: "Sign in" }] }, { tag: "main" }])
     const after = load(
       [{ tag: "nav" }, { tag: "main", inside: [{ tag: "a", text: "Sign in" }] }],
@@ -96,12 +95,12 @@ describe("align", () => {
 })
 
 describe("compare", () => {
-  it("finds nothing between two loads of the same page", () => {
+  test("finds nothing between two loads of the same page", () => {
     const page = [card("One"), card("Two"), { tag: "p", text: "" }]
     expect(changesOf(page, page)).toEqual([])
   })
 
-  it("tells new words, a new style, and what came and went", () => {
+  test("tells new words, a new style, and what came and went", () => {
     expect(
       changesOf(
         [{ tag: "h1", text: "Old" }, card("One"), { tag: "p", text: "Gone soon", y: 400 }],
@@ -115,7 +114,7 @@ describe("compare", () => {
     ])
   })
 
-  it("leaves out what differs between two loads of the same version", () => {
+  test("leaves out what differs between two loads of the same version", () => {
     const page = (title: string, time: string) => [
       { tag: "h1", text: title },
       { tag: "p", text: time },
@@ -128,7 +127,7 @@ describe("compare", () => {
     expect(restless).toBe(1)
   })
 
-  it("plays the same change of neighbors in one step, and words one by one", () => {
+  test("plays the same change of neighbors in one step, and words one by one", () => {
     const titles = ["One", "Two", "Three"]
     const { changes } = compare(
       twice([{ tag: "h1", text: "Old" }, ...titles.map((title) => card(title))], 1),
@@ -152,7 +151,7 @@ describe("animate", () => {
     return Buffer.concat([head, data, Buffer.alloc(size % 2)])
   }
 
-  it("writes a file whose sizes add up, also for pictures of an odd length", () => {
+  test("writes a file whose sizes add up, also for pictures of an odd length", () => {
     const file = animate(
       [
         { data: still(1, 7), x: 0, y: 0, width: 100, height: 50, ms: 40 },
@@ -177,8 +176,8 @@ describe("animate", () => {
     ])
   })
 
-  it("refuses anything else than a WebP", () => {
+  test("refuses anything else than a WebP", () => {
     const data = Buffer.from("not a picture at all")
-    expect(() => animate([{ data, x: 0, y: 0, width: 1, height: 1, ms: 1 }], 1, 1)).toThrow()
+    expect(() => animate([{ data, x: 0, y: 0, width: 1, height: 1, ms: 1 }], 1, 1)).toThrow(/WebP/)
   })
 })

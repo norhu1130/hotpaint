@@ -1,5 +1,3 @@
-import { expect } from "@playwright/test"
-import { test } from "./base"
 import { spawnSync } from "node:child_process"
 import {
   cpSync,
@@ -11,6 +9,8 @@ import {
   writeFileSync,
 } from "node:fs"
 import { basename, dirname, join } from "node:path"
+import { expect } from "@playwright/test"
+import { test } from "./base"
 import { PLAYGROUND, run, serve, TARBALL, WORK } from "./consumer"
 
 test.setTimeout(240_000)
@@ -70,23 +70,7 @@ for (const { name, source, command, lock, workspace, files } of CASES)
       writeFileSync(join(top, file), text)
     const shared = join(top, "packages/ui/Notice.tsx")
     if (workspace) {
-      writeFileSync(
-        join(dir, "next.config.ts"),
-        'export default { transpilePackages: ["@shop/ui"], turbopack: { root: import.meta.dirname + "/../.." } }\n',
-      )
-      mkdirSync(dirname(shared), { recursive: true })
-      writeFileSync(
-        join(dirname(shared), "package.json"),
-        JSON.stringify({ name: "@shop/ui", version: "1.0.0", exports: "./Notice.tsx" }),
-      )
-      writeFileSync(shared, 'export const Notice = () => <p id="shared">Words of the package</p>\n')
-      const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"))
-      manifest.dependencies["@shop/ui"] = command === "npm" ? "*" : "workspace:*"
-      writeFileSync(join(dir, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`)
-      writeFileSync(
-        join(dir, "app/page.tsx"),
-        'import { Notice } from "@shop/ui"\n\nexport default function Page() {\n  return <Notice />\n}\n',
-      )
+      sharePackage(dir, shared, command)
     }
     const exec = (...args: string[]) => ["exec", "--yes", "--package", source, ...args]
     const hotpaint = (...args: string[]) =>
@@ -170,6 +154,27 @@ for (const { name, source, command, lock, workspace, files } of CASES)
       rmSync(top, { recursive: true, force: true })
     }
   })
+
+/** Makes the page of an app show a component of another package in its workspace. */
+function sharePackage(dir: string, shared: string, command: string) {
+  writeFileSync(
+    join(dir, "next.config.ts"),
+    'export default { transpilePackages: ["@shop/ui"], turbopack: { root: import.meta.dirname + "/../.." } }\n',
+  )
+  mkdirSync(dirname(shared), { recursive: true })
+  writeFileSync(
+    join(dirname(shared), "package.json"),
+    JSON.stringify({ name: "@shop/ui", version: "1.0.0", exports: "./Notice.tsx" }),
+  )
+  writeFileSync(shared, 'export const Notice = () => <p id="shared">Words of the package</p>\n')
+  const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"))
+  manifest.dependencies["@shop/ui"] = command === "npm" ? "*" : "workspace:*"
+  writeFileSync(join(dir, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`)
+  writeFileSync(
+    join(dir, "app/page.tsx"),
+    'import { Notice } from "@shop/ui"\n\nexport default function Page() {\n  return <Notice />\n}\n',
+  )
+}
 
 /** End the dev server below the package manager, as Ctrl+C in a terminal reaches all of them. */
 async function stop(pid: number) {

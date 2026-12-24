@@ -1,6 +1,7 @@
+import { isClear } from "../runtime/css"
 import { toViewport } from "../runtime/snapshot"
 import { JOIN, type Rect, type Snapshot } from "../runtime/types"
-import { place } from "./root"
+import { place } from "./box"
 
 export const TEXT_STYLES = [
   "fontFamily",
@@ -75,7 +76,7 @@ export function surfaceOf(target: Element, include: boolean): string | null {
     if (color || (node === target && !include)) continue
     if (style.backgroundImage !== "none") return null
     if (isOpaque(style.backgroundColor)) color = style.backgroundColor
-    else if (!/^(transparent|rgba\(0, 0, 0, 0\))$/.test(style.backgroundColor)) return null
+    else if (!isClear(style.backgroundColor)) return null
   }
   if (!color) {
     const scheme = getComputedStyle(document.documentElement).colorScheme

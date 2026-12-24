@@ -1,12 +1,12 @@
 import { realpathSync } from "node:fs"
 import { parseArgs } from "node:util"
+import { reviewApp } from "../review"
 import { TARGETS } from "./agents"
 import { dev } from "./dev"
 import { doctor } from "./doctor"
 import { init } from "./init"
 import { UserError } from "./project"
 import { remove } from "./remove"
-import { reviewApp } from "../review"
 import { runAgent } from "./run"
 
 declare const __HOTPAINT_VERSION__: string

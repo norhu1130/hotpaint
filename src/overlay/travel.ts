@@ -1,5 +1,13 @@
+import { centerOf } from "../runtime/css"
 import { OWN_ANIMATION, toViewport } from "../runtime/snapshot"
-import { JOIN, OPAQUE_NAMES, type Rect, type Shift, type TargetChange } from "../runtime/types"
+import {
+  actionOf,
+  JOIN,
+  OPAQUE_NAMES,
+  type Rect,
+  type Shift,
+  type TargetChange,
+} from "../runtime/types"
 import { recipeOf } from "./describe"
 import { canCopy, canCover } from "./facsimile"
 import type { Clock } from "./timing"
@@ -7,7 +15,6 @@ import type { Clock } from "./timing"
 type Part = { element: Element; frames: Keyframe[]; add?: boolean }
 type Resolve = (uid: string) => Element | undefined
 
-const center = (rect: Rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 })
 const PX = /^(-?[\d.e+-]+)px(?: (-?[\d.e+-]+)px)?$/
 
 /** A computed `translate` moved by a distance. Values that cannot be added to stay as they are. */
@@ -31,8 +38,8 @@ function oldLook(change: TargetChange): Keyframe {
     if (action.property === "transform") {
       const [translate = "", rotate = "", scale = "", transform = ""] = action.from.split(JOIN)
       // What the layout did to the element is undone outside its own transform.
-      const from = center(change.before.rect)
-      const to = center(change.after.rect)
+      const from = centerOf(change.before.rect)
+      const to = centerOf(change.after.rect)
       Object.assign(frame, {
         translate: shifted(translate, from.x - to.x, from.y - to.y),
         rotate,
@@ -77,8 +84,8 @@ function oldSize(element: Element, dw: number, dh: number): Part[] {
 function partsOf(change: TargetChange, resolve: Resolve): Part[] {
   const recipe = recipeOf(change)
   if (recipe === "reflow") {
-    const reflow = change.actions.find((action) => action.kind === "reflow")
-    if (reflow?.kind !== "reflow") return []
+    const reflow = actionOf(change, "reflow")
+    if (!reflow) return []
     return reflow.items.flatMap(({ uid, from, to }) => {
       const element = resolve(uid)
       return element ? [back(element, from.x - to.x, from.y - to.y)] : []
@@ -100,8 +107,8 @@ function partsOf(change: TargetChange, resolve: Resolve): Part[] {
   if (recipe === "move") {
     // A copy travels instead, wherever one can be drawn.
     if (canCopy(element)) return []
-    const from = center(before.rect)
-    const to = center(after.rect)
+    const from = centerOf(before.rect)
+    const to = centerOf(after.rect)
     return [back(element, from.x - to.x, from.y - to.y), ...look(element, change)]
   }
   if (recipe === "restyle") return canCover(element) ? [] : look(element, change)
@@ -282,7 +289,7 @@ export type Target = {
 }
 
 /** `rides` is how far the cue of a target starts from where it was measured, by uid. */
-export type Followers = { travel: Travel | null; rides: Map<string, Vector> }
+type Followers = { travel: Travel | null; rides: Map<string, Vector> }
 
 /** How the cue of a change is placed. A held element is always followed by its cue. */
 export function placeOf(change: TargetChange, held: boolean): Target["place"] {
@@ -298,6 +305,86 @@ export const rideOf = (layers: Element[], { x, y }: Vector): Travel =>
 
 const sameSize = (box: Rect, width: number, height: number) =>
   Math.abs(box.width - width) <= 2 && Math.abs(box.height - height) <= 2
+
+type Entry = Omit<Shift, "ancestor"> & {
+  element: Element
+  target: Target | undefined
+  ancestor: string | undefined
+  /** Where the element is on the page as it really is. */
+  real: Rect
+}
+type Places = Map<Element, Rect>
+
+/** Every element that is involved in making room, with the closest one around it. */
+function entriesOf(shifts: Shift[], targets: Target[], resolve: Resolve): Entry[] {
+  const byElement = new Map<Element, Omit<Shift, "ancestor">>()
+  for (const shift of shifts) {
+    const element = resolve(shift.uid)
+    if (element && element !== document.body) byElement.set(element, shift)
+  }
+  if (byElement.size === 0) return []
+  // A target that kept its place still has to be there when something around it moves.
+  for (const { uid, element } of targets)
+    if (!byElement.has(element))
+      byElement.set(element, { uid, dx: 0, dy: 0, dw: 0, dh: 0, box: false })
+  const around = (element: Element) => {
+    for (let node = element.parentElement; node; node = node.parentElement) {
+      const entry = byElement.get(node)
+      if (entry) return entry.uid
+    }
+    return undefined
+  }
+  const targetOf = new Map(targets.map((target) => [target.element, target]))
+  return [...byElement].map(([element, shift]) => ({
+    ...shift,
+    element,
+    target: targetOf.get(element),
+    ancestor: around(element),
+    real: element.getBoundingClientRect(),
+  }))
+}
+
+/** Whether the boxes took their old size, and left the targets theirs. */
+function boxesFit(sized: Entry[], holds: Part[], places: Places): boolean {
+  const held = new Set(holds.map((part) => part.element))
+  return (
+    sized.every(
+      ({ element, real, dw, dh }) =>
+        !held.has(element) ||
+        sameSize(element.getBoundingClientRect(), real.width - dw, real.height - dh),
+    ) &&
+    // The cue of a target is drawn for its size, so the boxes must not squeeze it.
+    [...places].every(([element, place]) =>
+      sameSize(element.getBoundingClientRect(), place.width, place.height),
+    )
+  )
+}
+
+/** How far each element has to go back, and from where the cues of the targets start. */
+function wayBack(entries: Entry[], places: Places): { backs: Part[]; rides: Followers["rides"] } {
+  const placed = entries.map((entry) => ({ ...entry, now: entry.element.getBoundingClientRect() }))
+  const { own, total } = ownMoves(
+    placed.map(({ uid, ancestor, element, target, real, dx, dy, now }) => {
+      if (target?.place === "new") return { uid, ancestor, wanted: null }
+      const place = target?.place === "fixed" ? places.get(element)! : null
+      const wanted = place ?? { x: real.x - dx, y: real.y - dy }
+      return { uid, ancestor, wanted: { x: wanted.x - now.x, y: wanted.y - now.y } }
+    }),
+  )
+  const rides: Followers["rides"] = new Map()
+  for (const { uid, element, target, now } of placed) {
+    if (!target || target.place === "fixed") continue
+    const place = places.get(element)!
+    const { x, y } = total.get(uid)!
+    const ride = { x: now.x + x - place.x, y: now.y + y - place.y }
+    if (Math.abs(ride.x) >= 0.5 || Math.abs(ride.y) >= 0.5) rides.set(target.uid, ride)
+  }
+  const backs = placed.flatMap(({ uid, element }) => {
+    const move = own.get(uid)
+    return move ? [back(element, move.x, move.y)] : []
+  })
+  return { backs, rides }
+}
 
 /**
  * Everything that an edit pushed aside, back where it stood, so that it can make room while
@@ -315,92 +402,34 @@ export function followersOf(
   resolve: Resolve,
 ): Followers {
   const none: Followers = { travel: null, rides: new Map() }
-  const byElement = new Map<Element, Omit<Shift, "ancestor">>()
-  for (const shift of shifts) {
-    const element = resolve(shift.uid)
-    if (element && element !== document.body) byElement.set(element, shift)
-  }
-  if (byElement.size === 0) return none
-  // A target that kept its place still has to be there when something around it moves.
-  for (const { uid, element } of targets)
-    if (!byElement.has(element))
-      byElement.set(element, { uid, dx: 0, dy: 0, dw: 0, dh: 0, box: false })
-  const around = (element: Element) => {
-    for (let node = element.parentElement; node; node = node.parentElement) {
-      const entry = byElement.get(node)
-      if (entry) return entry.uid
-    }
-    return undefined
-  }
-  const targetOf = new Map(targets.map((target) => [target.element, target]))
+  const entries = entriesOf(shifts, targets, resolve)
+  if (entries.length === 0) return none
+  const moved = new Set(travels.flatMap((travel) => travel.elements))
   let boxes: Travel | null = null
   try {
-    const entries = [...byElement].map(([element, shift]) => ({
-      ...shift,
-      element,
-      target: targetOf.get(element),
-      ancestor: around(element),
-      real: element.getBoundingClientRect(),
-    }))
-    const moved = new Set(travels.flatMap((travel) => travel.elements))
     const sized = entries.filter((e) => e.box && !e.target && !moved.has(e.element))
     let holds = sized.flatMap((e) => oldSize(e.element, e.dw, e.dh))
     for (const travel of travels) travel.show(false)
-    try {
-      // Where the targets stand in their old look, which is where their cues are drawn.
-      const places = new Map(targets.map((t) => [t.element, t.element.getBoundingClientRect()]))
-      if (holds.length > 0) {
-        boxes = new Travel(holds)
-        const held = new Set(holds.map((part) => part.element))
-        const fits =
-          sized.every(
-            ({ element, real, dw, dh }) =>
-              !held.has(element) ||
-              sameSize(element.getBoundingClientRect(), real.width - dw, real.height - dh),
-          ) &&
-          // The cue of a target is drawn for its size, so the boxes must not squeeze it.
-          [...places].every(([element, place]) =>
-            sameSize(element.getBoundingClientRect(), place.width, place.height),
-          )
-        if (!fits) {
-          boxes.end()
-          boxes = null
-          holds = []
-        }
+    // Where the targets stand in their old look, which is where their cues are drawn.
+    const places = new Map(targets.map((t) => [t.element, t.element.getBoundingClientRect()]))
+    if (holds.length > 0) {
+      boxes = new Travel(holds)
+      if (!boxesFit(sized, holds, places)) {
+        boxes.end()
+        boxes = null
+        holds = []
       }
-      const placed = entries.map((entry) => ({
-        ...entry,
-        now: entry.element.getBoundingClientRect(),
-      }))
-      const { own, total } = ownMoves(
-        placed.map(({ uid, ancestor, element, target, real, dx, dy, now }) => {
-          if (target?.place === "new") return { uid, ancestor, wanted: null }
-          const place = target?.place === "fixed" ? places.get(element)! : null
-          const wanted = place ?? { x: real.x - dx, y: real.y - dy }
-          return { uid, ancestor, wanted: { x: wanted.x - now.x, y: wanted.y - now.y } }
-        }),
-      )
-      const rides = new Map<string, Vector>()
-      for (const { uid, element, target, now } of placed) {
-        if (!target || target.place === "fixed") continue
-        const place = places.get(element)!
-        const { x, y } = total.get(uid)!
-        const ride = { x: now.x + x - place.x, y: now.y + y - place.y }
-        if (Math.abs(ride.x) >= 0.5 || Math.abs(ride.y) >= 0.5) rides.set(target.uid, ride)
-      }
-      const backs = placed.flatMap(({ uid, element }) => {
-        const move = own.get(uid)
-        return move ? [back(element, move.x, move.y)] : []
-      })
-      boxes?.end()
-      boxes = null
-      const parts = [...holds, ...backs]
-      return { travel: parts.length > 0 ? new Travel(parts) : null, rides }
-    } finally {
-      for (const travel of travels) travel.show(true)
     }
+    const { backs, rides } = wayBack(entries, places)
+    const parts = [...holds, ...backs]
+    // The boxes were only held to measure. What is returned holds them again.
+    boxes?.end()
+    boxes = null
+    return { travel: parts.length > 0 ? new Travel(parts) : null, rides }
   } catch {
     boxes?.end()
     return none
+  } finally {
+    for (const travel of travels) travel.show(true)
   }
 }

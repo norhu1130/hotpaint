@@ -62,14 +62,14 @@ export const hookEntry = (event: string) => ({
   ],
 })
 const formerEntries = (event: string) => {
-  const last = { ...hookEntry(event).hooks[0]!, command: FORMER_COMMAND }
-  const command = { ...last, async: true }
+  const waiting = { ...hookEntry(event).hooks[0]!, command: FORMER_COMMAND }
+  const detached = { ...waiting, async: true }
   return [
-    { ...hookEntry(event), hooks: [last] },
-    { ...hookEntry(event), hooks: [command] },
+    { ...hookEntry(event), hooks: [waiting] },
+    { ...hookEntry(event), hooks: [detached] },
     {
       matcher: event === "PreToolUse" ? "^(Edit|Write)$" : "^(Edit|Write|Bash)$",
-      hooks: [command],
+      hooks: [detached],
     },
   ]
 }
@@ -208,7 +208,7 @@ export function usedAgents(root: string, home = homedir()): Target[] {
   )
 }
 
-/** Read `--agents`. Null names the first word that is not an agent. */
+/** Read `--agents`, or name the first word that is not an agent. */
 export function pickAgents(list: string): { targets: Target[] } | { unknown: string } {
   const names = list
     .split(",")

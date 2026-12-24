@@ -1,5 +1,4 @@
-import { chromium, expect, test, type Page } from "@playwright/test"
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import {
   cpSync,
   existsSync,
@@ -14,7 +13,8 @@ import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { mustRun, REPO, WORK } from "./consumer"
+import { chromium, expect, test, type Page } from "@playwright/test"
+import { mustRun, REPO, TARBALL, WORK } from "./consumer"
 
 test.skip(process.env.HOTPAINT_BROWSER === "webkit", "review drives a Chrome of its own")
 test.setTimeout(120_000)
@@ -37,6 +37,17 @@ function start(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}) {
 }
 const review = (cwd: string, args: string[], env?: NodeJS.ProcessEnv) => start(cwd, args, env).done
 
+/** Starts a server on any free port and returns its host and port. */
+async function listen(server: Server): Promise<string> {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  return `127.0.0.1:${(server.address() as AddressInfo).port}`
+}
+
+function emptyFolder(): string {
+  mkdirSync(WORK, { recursive: true })
+  return mkdtempSync(join(WORK, "review "))
+}
+
 type Pages = Record<string, string | (() => string)>
 
 /** Serves plain pages, so that only `review` itself is under test. */
@@ -46,13 +57,11 @@ async function site(pages: Pages): Promise<{ url: string; server: Server }> {
     response.writeHead(page === undefined ? 404 : 200, { "content-type": "text/html" })
     response.end(`<!doctype html><html><body>${typeof page === "function" ? page() : page}`)
   })
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server }
+  return { url: `http://${await listen(server)}`, server }
 }
 
 async function compare(before: Pages, after: Pages, args: string[] = []) {
-  mkdirSync(WORK, { recursive: true })
-  const cwd = mkdtempSync(join(WORK, "review "))
+  const cwd = emptyFolder()
   const [old, now] = [await site(before), await site(after)]
   const result = await review(cwd, ["--before", old.url, "--after", now.url, ...args])
   for (const { server } of [old, now]) {
@@ -258,12 +267,20 @@ const edit = (app: string, from: string, to: string) => {
   writeFileSync(path, text.replace(from, to))
 }
 
+/** A folder for temporary files that nobody else uses, to see what stays behind in it. */
+function ownTemp() {
+  const temp = mkdtempSync(join(WORK, "temp "))
+  return {
+    // The app needs its packages for development, whatever is set here.
+    env: { TMPDIR: temp, NODE_ENV: "production" },
+    // Node keeps a cache of its own there.
+    leftovers: () => readdirSync(temp).filter((name) => name.startsWith("hotpaint-")),
+  }
+}
+
 test("R5 a branch is compared with where it left main, and nothing stays behind", async () => {
   const app = repository("review repository")
-  const temp = mkdtempSync(join(WORK, "temp "))
-  const env = { TMPDIR: temp }
-  // Node keeps a cache of its own there.
-  const leftovers = () => readdirSync(temp).filter((name) => name.startsWith("hotpaint-"))
+  const { env, leftovers } = ownTemp()
   expect((await review(app, [], env)).output).toContain("Nothing differs from main.")
 
   edit(app, "Lunch is ready", "Dinner is ready")
@@ -282,8 +299,12 @@ test("R5 a branch is compared with where it left main, and nothing stays behind"
   expect(git(app, "status", "--porcelain").trim()).toBe("M apps/shop/src/App.vue")
   expect(git(app, "worktree", "list").trim().split("\n")).toHaveLength(1)
   expect(leftovers()).toEqual([])
+})
 
-  // Stopped halfway, it takes back what it has started.
+test("R5b a review of a branch that is stopped takes back what it has started", async () => {
+  const app = repository("stopped repository")
+  const { env, leftovers } = ownTemp()
+  edit(app, "Lunch is ready", "Dinner is ready")
   const running = start(app, [], env)
   await expect.poll(running.output, { timeout: 60_000 }).toContain("Starting the new version")
   running.child.kill("SIGINT")
@@ -292,4 +313,158 @@ test("R5 a branch is compared with where it left main, and nothing stays behind"
   expect(stopped.status).toBe(1)
   expect(git(app, "worktree", "list").trim().split("\n")).toHaveLength(1)
   expect(leftovers()).toEqual([])
+})
+
+test("R6 the GitHub Action installs the package and compares with the target branch", async () => {
+  const app = repository("action repository")
+  // What a checkout of a pull request has: the target only as a branch of the remote.
+  git(app, "update-ref", "refs/remotes/origin/main", "main")
+  git(app, "branch", "-qD", "main")
+  edit(app, "Lunch is ready", "Dinner is ready")
+  git(app, "commit", "-qam", "dinner")
+  const top = join(app, "../..")
+  const output = join(WORK, "action output")
+  const act = (inputs: Record<string, string>) => {
+    writeFileSync(output, "")
+    const result = spawnSync(process.execPath, [join(REPO, "action/run.mjs")], {
+      cwd: top,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_WORKSPACE: top,
+        GITHUB_BASE_REF: "main",
+        GITHUB_OUTPUT: output,
+        INPUT_VERSION: TARBALL,
+        INPUT_BROWSER: chromium.executablePath(),
+        INPUT_FOLDER: "apps/shop",
+        INPUT_PAGES: "/",
+        INPUT_SIZE: "1280x800",
+        GITHUB_JOB: "visual",
+        JOB_INDEX: "2",
+        ...inputs,
+      },
+    })
+    return { log: result.stdout + result.stderr, output: readFileSync(output, "utf8") }
+  }
+  const done = act({})
+  expect(done.log).toContain("/  1 change")
+  const report = join(app, "hotpaint-review")
+  expect(done.output).toBe(`key=visual-2-apps-shop-1280x800\nreport=${report}\nstatus=0\n`)
+  const { pages } = JSON.parse(readFileSync(join(report, "review.json"), "utf8"))
+  expect(pages).toMatchObject([
+    {
+      page: "/",
+      changes: ["“Lunch is ready” → “Dinner is ready”"],
+      files: { film: "1-changes.webp", before: "1-before.webp", after: "1-after.webp" },
+    },
+  ])
+
+  // An input stays one value, whatever it looks like. The old report does not count as a result.
+  const wrong = act({ INPUT_PAGES: "--before=http://localhost:1" })
+  expect(wrong.log).toContain("such as /pricing")
+  const nothing = act({ INPUT_BASE: "nowhere" })
+  expect(nothing.log).toContain("Git does not know nowhere")
+  for (const failed of [wrong, nothing])
+    expect(failed.output).toBe("key=visual-2-apps-shop-1280x800\nstatus=1\n")
+})
+
+test("R7 it stops at once while a page is still loading", async () => {
+  const cwd = emptyFolder()
+  let asked = false
+  // The page itself is there. What it needs never comes, so it does not finish loading.
+  const server = createServer((request, response) => {
+    if (request.url !== "/") return void (asked = true)
+    response.writeHead(200, { "content-type": "text/html" })
+    response.end('<!doctype html><h1>Slow</h1><img src="/never.png">')
+  })
+  const url = `http://${await listen(server)}`
+  const running = start(cwd, ["--before", url, "--after", url])
+  await expect.poll(() => asked, { timeout: 30_000 }).toBe(true)
+  const since = Date.now()
+  running.child.kill("SIGINT")
+  const { status, output } = await running.done
+  expect(Date.now() - since).toBeLessThan(10_000)
+  expect(output).toContain("Stopped.")
+  expect(status).toBe(1)
+  server.closeAllConnections()
+  server.close()
+})
+
+test("R8 addresses with a path, a password, other letters or a part of the page", async () => {
+  const cwd = emptyFolder()
+  const login = `Basic ${Buffer.from("user:p@ss").toString("base64")}`
+  const server = createServer((request, response) => {
+    if (request.headers.authorization !== login) {
+      response.writeHead(401, { "www-authenticate": 'Basic realm="x"' })
+      response.end(request.url!.startsWith("/v1") ? "Who are you?" : "")
+      return
+    }
+    const [, version, page] = /^\/(v\d)(\/.*)$/.exec(request.url!) ?? []
+    if (!version) return void response.writeHead(404).end()
+    if (page === "/data") return void response.end(`Words of ${version}`)
+    if (page === "/moved") {
+      response.writeHead(302, { location: `/${version}/` }).end()
+      return
+    }
+    response.writeHead(200, { "content-type": "text/html" })
+    // Pages load more with addresses that do not repeat the password.
+    response.end(`<!doctype html><h1 id="part">Loading</h1>
+      <script>fetch("/${version}/data").then((r) => r.text()).then((t) => (part.textContent = t))</script>`)
+  })
+  const at = `http://user:p%40ss@${await listen(server)}`
+  const pages = ["/", "/#part", "/소개?a=b", "/moved"]
+  const args = ["--before", `${at}/v1/`, "--after", `${at}/v2`, "--pages", pages.join(",")]
+  const { status, output } = await review(cwd, args)
+  // The same addresses with a password that the server does not take.
+  const wrong = args.map((arg) => arg.replace("p%40ss", "other"))
+  const refused = await review(cwd, [...wrong, "--out", "refused"])
+  server.closeAllConnections()
+  server.close()
+  expect(refused.output).toContain("The old version answers with status 401.")
+  expect(refused.output).toContain("The new version answers with an error and without a page.")
+  expect(refused.status).toBe(1)
+  expect(output).toContain("Report:")
+  expect(status).toBe(0)
+  const text = readFileSync(join(cwd, "hotpaint-review/review.json"), "utf8")
+  const report = JSON.parse(text)
+  for (const page of report.pages) expect(page.changes).toEqual(["“Words of v1” → “Words of v2”"])
+  expect(report.pages.map((page: { notes: string[] }) => page.notes)).toEqual([
+    [],
+    [],
+    [],
+    ["The page leads to /, which is what is shown here."],
+  ])
+  expect(text + output).not.toContain("p%40ss")
+})
+
+/** Addresses at which nothing answers. */
+const NOWHERE = ["--before", "http://localhost:1", "--after", "http://localhost:1"]
+
+test("R9 it ends at once when the browser does not start", async () => {
+  const cwd = emptyFolder()
+  const broken = join(cwd, "browser")
+  writeFileSync(broken, "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+  const since = Date.now()
+  const { status, output } = await review(cwd, [...NOWHERE, "--browser", broken])
+  expect(output).toContain("The browser did not start")
+  expect(status).toBe(1)
+  expect(Date.now() - since).toBeLessThan(10_000)
+})
+
+test("R10 it stops at once while the app gets ready", async () => {
+  const cwd = emptyFolder()
+  // It takes the request and is busy with it, as when it compiles its first page.
+  writeFileSync(join(cwd, "package.json"), "{}")
+  writeFileSync(
+    join(cwd, "slow.cjs"),
+    `require("http").createServer(() => require("fs").writeFileSync("asked", "")).listen(process.env.PORT)`,
+  )
+  const running = start(cwd, [...NOWHERE.slice(0, 2), "--start", "node slow.cjs"])
+  await expect.poll(() => existsSync(join(cwd, "asked")), { timeout: 30_000 }).toBe(true)
+  const since = Date.now()
+  running.child.kill("SIGINT")
+  const { status, output } = await running.done
+  expect(output).toContain("Stopped.")
+  expect(status).toBe(1)
+  expect(Date.now() - since).toBeLessThan(10_000)
 })

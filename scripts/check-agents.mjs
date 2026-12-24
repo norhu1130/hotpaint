@@ -158,12 +158,12 @@ const chat = (name, input) => (url, body) => {
           },
         ],
       }
-  const chunk = (delta, finish_reason) => ({
+  const chunk = (part, finish_reason) => ({
     id: "c1",
     object: "chat.completion.chunk",
     created: 1,
     model: "scripted",
-    choices: [{ index: 0, delta, finish_reason }],
+    choices: [{ index: 0, delta: part, finish_reason }],
   })
   return [chunk(delta, null), chunk({}, done ? "stop" : "tool_calls"), "[DONE]"]
 }
@@ -182,6 +182,7 @@ const gemini = (input) => (url, body) => {
   return url.includes("stream") ? [reply] : reply
 }
 
+/** @type {Record<string, { version: [string, string[]], [detail: string]: any }>} */
 const AGENTS = {
   codex: {
     version: ["codex", ["--version"]],
@@ -236,7 +237,7 @@ const AGENTS = {
       )
       const args = ["run", "--standalone", "--auto", "Change the heading"]
       const xdg = ["CONFIG", "DATA", "CACHE", "STATE"].map((k) => [`XDG_${k}_HOME`, join(home, k)])
-      return ["opencode", args, { ...Object.fromEntries(xdg) }]
+      return ["opencode", args, Object.fromEntries(xdg)]
     },
   },
   gemini: {
@@ -248,7 +249,7 @@ const AGENTS = {
         old_string: "Old words",
         new_string: "New words",
       }),
-    start(app, home, url) {
+    start(_app, home, url) {
       mkdirSync(join(home, ".gemini"))
       writeFileSync(
         join(home, ".gemini/settings.json"),
@@ -270,7 +271,13 @@ const AGENTS = {
       process.execPath,
       [
         join(app, "node_modules/hotpaint/dist/cli.cjs"),
-        ...["run", "--as", "aider", "--", "sh", "-c"],
+        // prettier-ignore
+        "run",
+        "--as",
+        "aider",
+        "--",
+        "sh",
+        "-c",
         "sleep 1; sed -i.bak 's/Old words/New words/' app/page.tsx; sleep 1",
       ],
       {},
@@ -282,7 +289,7 @@ const asked = process.argv.slice(2)
 let failed = false
 for (const [id, agent] of Object.entries(AGENTS)) {
   if (asked.length > 0 && !asked.includes(id)) continue
-  const found = spawnSync(...agent.version, { encoding: "utf8" })
+  const found = spawnSync(agent.version[0], agent.version[1], { encoding: "utf8" })
   if (found.error) {
     console.log(`${id}: not installed`)
     continue

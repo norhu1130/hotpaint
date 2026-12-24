@@ -1,17 +1,16 @@
-import type { Frame, Rect, Snapshot } from "./types"
+import { centerOf } from "./css"
+import type { Frame, Snapshot } from "./types"
 
-export const MIN_SCORE = 6
-export const MIN_MARGIN = 2
+const MIN_SCORE = 6
+const MIN_MARGIN = 2
 
 export type Pair = { before: Snapshot; after: Snapshot }
-export type MatchResult = { pairs: Pair[]; removed: Snapshot[]; inserted: Snapshot[] }
-
-const center = (rect: Rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 })
+type MatchResult = { pairs: Pair[]; removed: Snapshot[]; inserted: Snapshot[] }
 
 export function score(before: Snapshot, after: Snapshot): number {
   if (before.tag !== after.tag) return 0
-  const a = center(before.rect)
-  const b = center(after.rect)
+  const a = centerOf(before.rect)
+  const b = centerOf(after.rect)
   return (
     (before.parentKey === after.parentKey ? 4 : 0) +
     (before.text !== "" && before.text === after.text ? 4 : 0) +
@@ -139,14 +138,14 @@ export function matchFrames(before: Frame, after: Frame): MatchResult {
 
   for (const pair of handedDown(before, after)) take(pair.before, pair.after)
 
-  for (const a of [...oldLeft]) {
+  for (const a of oldLeft) {
     const b = after.get(a.uid)
     if (b && newLeft.has(b) && b.tag === a.tag) take(a, b)
   }
 
   const oldIds = uniqueIds([...before.values()])
   const newIds = uniqueIds([...after.values()])
-  for (const a of [...oldLeft]) {
+  for (const a of oldLeft) {
     if (!a.domId || !oldIds.get(a.domId)) continue
     const b = newIds.get(a.domId)
     if (b && newLeft.has(b) && b.tag === a.tag) take(a, b)

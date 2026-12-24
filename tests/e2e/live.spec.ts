@@ -1,15 +1,20 @@
-import { randomUUID } from "node:crypto"
-import { type App, type Box, count, expect, type Sample, test, travelled, rebuilt } from "./app"
+import {
+  named,
+  type App,
+  type Box,
+  count,
+  expect,
+  type Sample,
+  test,
+  travelled,
+  rebuilt,
+} from "./app"
 
 const PAGE = "app/live/page.tsx"
-const named = (sample: { tag: string | null }) => sample.tag !== null
 
 /** A whole-file write, so no text hint narrows the target. */
 async function write(app: App, ...replacements: [string, string][]) {
-  const call = { id: randomUUID(), file: PAGE, tool: "Write" as const }
-  await app.hook({ ...call, phase: "PreToolUse" })
-  app.write(PAGE, ...replacements)
-  await app.hook({ ...call, phase: "PostToolUse" })
+  await app.rewrite(PAGE, ...replacements)
   return app.playback()
 }
 
@@ -166,15 +171,12 @@ test("E47 words around a bold part fade from what they were", async ({ app }) =>
 
 test("E48 a click while an element is on its way ends the cue at once", async ({ app }) => {
   await app.open("/live")
-  const call = { id: randomUUID(), file: PAGE, tool: "Write" as const }
-  await app.hook({ ...call, phase: "PreToolUse" })
-  app.write(PAGE, ['"flex-start"', '"flex-end"'])
-  await app.hook({ ...call, phase: "PostToolUse" })
+  await app.rewrite(PAGE, ['"flex-start"', '"flex-end"'])
   // Half way: the card is neither where it was nor where it belongs.
   await app.page.waitForFunction(() => {
-    const { samples } = window as unknown as { samples: { live: { card: { x: number } } }[] }
-    const first = samples.find((s) => s.live.card)!.live.card.x
-    return samples.at(-1)!.live.card.x - first > 100
+    const { samples } = window
+    const first = samples.find((s) => s.live.card)!.live.card!.x
+    return samples.at(-1)!.live.card!.x - first > 100
   })
   await app.page.mouse.click(40, 700)
   const after = await app.page.evaluate(() => ({
@@ -249,18 +251,14 @@ test("E54 an edit that replaces a waiting one keeps what both pushed aside", asy
   await app.open("/live")
   const more = "take two lines in a narrow column. And then it goes on with a third line of words."
   const send = async (...replacement: [string, string]) => {
-    const call = { id: randomUUID(), file: PAGE, tool: "Write" as const }
-    await app.hook({ ...call, phase: "PreToolUse" })
-    app.write(PAGE, replacement)
-    await app.hook({ ...call, phase: "PostToolUse" })
+    await app.rewrite(PAGE, replacement)
   }
   await send('"flex-start"', '"flex-end"')
-  await app.page.waitForFunction(() =>
-    (window as unknown as { samples: { tag: string | null }[] }).samples.some((s) => s.tag),
-  )
+  await app.page.waitForFunction(() => window.samples.some((s) => s.tag))
   await send("take two lines in a narrow column.", more)
   await send("a third line of words.", "a third line of words, and with a fourth line after it.")
   const samples = await app.playback()
+  // The frames after the cue count too: nothing may jump back.
   await app.page.waitForTimeout(300)
   const values = samples.flatMap((s) => (s.live.below ? [s.live.below.y] : []))
   expect(values.at(-1)! - values[0]!).toBeGreaterThan(40)
@@ -278,6 +276,7 @@ test("E55 painted items of a list without keys make room as whole boxes", async 
   await rebuilt()
   await app.open("/list")
   await expect(app.page.locator("li").first()).toHaveCSS("padding-top", "8px")
+  // The page has to be measured before the edit.
   await app.page.waitForTimeout(1500)
   // Where the box and the words of the last item are, frame by frame.
   await app.page.evaluate(() => {
@@ -292,14 +291,12 @@ test("E55 painted items of a list without keys make room as whole boxes", async 
     }
     read()
   })
-  const call = { id: randomUUID(), file: LIST, tool: "Write" as const }
-  await app.hook({ ...call, phase: "PreToolUse" })
-  app.write(LIST, ["<h2>Rye</h2>", `<h2>Wheat</h2><p>Wheat at 9 pm</p></li>${item}<h2>Rye</h2>`])
-  await app.hook({ ...call, phase: "PostToolUse" })
+  await app.rewrite(LIST, [
+    "<h2>Rye</h2>",
+    `<h2>Wheat</h2><p>Wheat at 9 pm</p></li>${item}<h2>Rye</h2>`,
+  ])
   await app.playback()
-  const seen = await app.page.evaluate(
-    () => (window as unknown as { seen: { box: number; words: number }[] }).seen,
-  )
+  const seen = await app.page.evaluate(() => window.seen)
   expect(seen.at(-1)!.words - seen[0]!.words).toBeGreaterThan(40)
   // The words never leave the box they stand in, and nothing jumps.
   expect(Math.max(...seen.map((s) => s.box))).toBeLessThan(2)
@@ -318,6 +315,7 @@ test("E59 an edit that lands while the page is being measured shows no new look 
     after.animate([{ letterSpacing: "0px" }, { letterSpacing: "1px" }], 4000)
     after.className = "changed"
   })
+  // The page has to be measured before the edit.
   await app.page.waitForTimeout(200)
   const samples = await write(app, ["width: 200, height: 40", "width: 320, height: 40"])
   const grown = travelled(samples, (s) => s.live.sized?.width)

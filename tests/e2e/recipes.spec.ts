@@ -1,15 +1,11 @@
 import { randomUUID } from "node:crypto"
-import { type App, count, expect, test, travelled } from "./app"
+import { named, type App, count, expect, test, travelled } from "./app"
 
 const PAGE = "app/recipes/page.tsx"
-const named = (sample: { tag: string | null }) => sample.tag !== null
 
 /** A whole-file write, so no text hint narrows the target. */
 async function write(app: App, file: string, from: string, to: string) {
-  const call = { id: randomUUID(), file, tool: "Write" as const }
-  await app.hook({ ...call, phase: "PreToolUse" })
-  app.write(file, [from, to])
-  await app.hook({ ...call, phase: "PostToolUse" })
+  await app.rewrite(file, [from, to])
   return app.playback()
 }
 
@@ -141,10 +137,7 @@ test("E30 a new paragraph appears with an outline around it", async ({ app }) =>
 test("E31 a removed paragraph leaves a dashed outline and no pointer", async ({ app }) => {
   await app.open("/recipes")
   const box = (await app.page.locator("p", { has: app.page.locator("mark") }).boundingBox())!
-  const call = { id: randomUUID(), file: PAGE, tool: "Write" as const }
-  await app.hook({ ...call, phase: "PreToolUse" })
-  app.write(PAGE, [/<p>\s*<mark>Marked words<\/mark>\s*<\/p>/.exec(app.read(PAGE))![0], ""])
-  await app.hook({ ...call, phase: "PostToolUse" })
+  await app.rewrite(PAGE, [/<p>\s*<mark>Marked words<\/mark>\s*<\/p>/.exec(app.read(PAGE))![0], ""])
   const samples = await app.playback()
   expect(count(samples, named)).toBe(1)
   expect(samples.some((s) => s.dashed)).toBe(true)
@@ -168,7 +161,7 @@ test("E32 a new page background gets a frame and never a fill", async ({ app }) 
   // The page takes its new color while the frame is there, not before.
   const colors = samples.map((s) => s.pageColor).filter(Boolean)
   // WebKit writes the same transparent start with the channels of the color to come.
-  const seeThrough = (color: string) => /, 0\)$/.test(color)
+  const seeThrough = (color: string) => color.endsWith(", 0)")
   const start = samples.find((s) => s.frame)!.pageColor
   expect(start === colors[0] || (seeThrough(start) && seeThrough(colors[0]!))).toBe(true)
   expect(new Set(colors).size).toBeGreaterThan(4)
@@ -192,6 +185,21 @@ test("E34 a change inside an svg sweeps the whole drawing", async ({ app }) => {
   const scan = samples.find((s) => s.scan)!.scan!
   expect(Math.abs(scan.y - box.y)).toBeLessThan(1)
   expect(Math.abs(scan.height - box.height)).toBeLessThan(1)
+})
+
+test("E35 what a page keeps changing by itself is never Claude's", async ({ app }) => {
+  await app.open("/restless")
+  // Long enough for every kind of change to show its rhythm.
+  await app.page.waitForTimeout(4000)
+  const from = await app.page.evaluate(() => performance.now())
+  // An operation is open, which is when a wrong label would be possible.
+  const call = { id: randomUUID(), file: "app/restless/page.tsx", tool: "Write" as const }
+  await app.hook({ ...call, phase: "PreToolUse" })
+  await app.hook({ ...call, phase: "PostToolUse" })
+  // Longer than a change could take to be explained by the edit.
+  await app.page.waitForTimeout(3000)
+  const samples = (await app.samples()).filter((sample) => sample.t >= from)
+  expect(count(samples, (s) => s.tag || s.pointer || s.outline)).toBe(0)
 })
 
 test("E38 an element pushed around by earlier edits is still shown when it is edited", async ({
@@ -218,28 +226,16 @@ test("E38 an element pushed around by earlier edits is still shown when it is ed
     ],
   ] as const) {
     await app.edit(PAGE, from, to)
+    // Until the cue of this edit is over, so that the next one is not folded into it.
     await app.page.waitForTimeout(2600)
   }
   const from = (await app.samples()).length
   await app.edit(PAGE, 'r="10"', 'r="18"')
+  // Until the cue is over. Some of these have no name to wait for.
   await app.page.waitForTimeout(2600)
   const samples = (await app.samples()).slice(from)
   expect(count(samples, named)).toBe(1)
   expect(samples.some((s) => s.scan)).toBe(true)
-})
-
-test("E35 what a page keeps changing by itself is never Claude's", async ({ app }) => {
-  await app.open("/restless")
-  // Long enough for every kind of change to show its rhythm.
-  await app.page.waitForTimeout(4000)
-  const from = await app.page.evaluate(() => performance.now())
-  // An operation is open, which is when a wrong label would be possible.
-  const call = { id: randomUUID(), file: "app/restless/page.tsx", tool: "Write" as const }
-  await app.hook({ ...call, phase: "PreToolUse" })
-  await app.hook({ ...call, phase: "PostToolUse" })
-  await app.page.waitForTimeout(3000)
-  const samples = (await app.samples()).filter((sample) => sample.t >= from)
-  expect(count(samples, (s) => s.tag || s.pointer || s.outline)).toBe(0)
 })
 
 test("E72 a button that moves and changes its colors takes its old text color along", async ({
@@ -247,15 +243,12 @@ test("E72 a button that moves and changes its colors takes its old text color al
 }) => {
   await app.open("/")
   const file = "app/Hero.tsx"
-  const call = { id: randomUUID(), file, tool: "Write" as const }
-  await app.hook({ ...call, phase: "PreToolUse" })
-  app.write(
+  await app.rewrite(
     file,
     ["flex-start", "flex-end"],
     ['backgroundColor: "#171717"', 'backgroundColor: "#f2c14e"'],
     ['color: "white"', 'color: "#17302f"'],
   )
-  await app.hook({ ...call, phase: "PostToolUse" })
   const samples = await app.playback()
   expect(count(samples, named)).toBe(1)
   const colors = samples.flatMap((s) => (s.lineColor ? [s.lineColor] : []))

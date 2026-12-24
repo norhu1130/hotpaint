@@ -1,5 +1,6 @@
 import type { Registry } from "../runtime/snapshot"
 import {
+  actionOf,
   JOIN,
   OPAQUE_NAMES,
   SWEEP_PROPERTIES,
@@ -39,7 +40,7 @@ class Styles {
     }
     back(false)
     // The new values have to be in effect before the page may animate again.
-    void document.body.offsetHeight
+    document.body.getBoundingClientRect()
     back(true)
   }
 }
@@ -130,9 +131,8 @@ function makeRoom(uid: string, rect: Rect, old: OldPage, registry: Registry): Ho
 
 /** Put the elements of a change back into their old look, in the page itself. */
 export function rewind(change: TargetChange, registry: Registry, old: OldPage): Hold {
-  const leave = change.actions.find((action) => action.kind === "leave")
-  if (leave?.kind === "leave")
-    return makeRoom(change.uid, leave.rect, old, registry) ?? { release() {} }
+  const leave = actionOf(change, "leave")
+  if (leave) return makeRoom(change.uid, leave.rect, old, registry) ?? { release() {} }
   const styles = new Styles()
   let restore: (() => void) | null = null
   const target = registry.node(change.uid)

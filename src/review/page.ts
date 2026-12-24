@@ -1,12 +1,19 @@
 import { Player } from "../overlay/queue"
 import { Overlay } from "../overlay/root"
+import { diffFrames } from "../runtime/diff"
 import { rebase } from "../runtime/missed"
 import { EXCLUDED, hasFiniteAnimation, ownText, Registry, toViewport } from "../runtime/snapshot"
-import { diffFrames } from "../runtime/diff"
-import type { Rect, Snapshot, TargetChange, VisualAction } from "../runtime/types"
+import {
+  actionOf,
+  type Rect,
+  type Snapshot,
+  type TargetChange,
+  type VisualAction,
+} from "../runtime/types"
+import { wait } from "../shared/wait"
 import type { Branch } from "./align"
-import { oldPage, rewind, type Hold, type OldPage } from "./rewind"
 import { compare, stepsOf, type Reading, type Step } from "./compare"
+import { oldPage, rewind, type Hold, type OldPage } from "./rewind"
 
 /** How long nothing may happen before the page counts as loaded, and the longest wait for it. */
 const QUIET = 500
@@ -19,8 +26,6 @@ const MAX_PLAYED = 30
 /** A look at each place before something changes there, and at the end. */
 const LEAD = 700
 const REST = 500
-
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 const registry = new Registry(() => {}, true)
 let steps: Step[] = []
@@ -112,10 +117,7 @@ function prepare(before: [Reading, Reading], first: Reading) {
   }
 }
 
-const goneOf = ({ actions }: TargetChange) => {
-  const leave = actions.find((action) => action.kind === "leave")
-  return leave?.kind === "leave" ? leave : null
-}
+const goneOf = (change: TargetChange) => actionOf(change, "leave")
 
 const boxOf = (change: TargetChange) => {
   const gone = goneOf(change)

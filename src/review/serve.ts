@@ -110,7 +110,7 @@ export async function serve(
   while (!ended && !signal.aborted && Date.now() < until) {
     const ready = await fetch(url, {
       redirect: "manual",
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
     }).then(
       () => true,
       () => false,

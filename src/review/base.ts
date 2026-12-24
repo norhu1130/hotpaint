@@ -14,7 +14,7 @@ function git(root: string, args: string[]): string | null {
   return result.status === 0 ? result.stdout.trim() : null
 }
 
-export type Base = {
+type Base = {
   /** Short name of the commit. */
   commit: string
   /** The ref it was found from. */

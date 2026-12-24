@@ -1,5 +1,4 @@
 import { writeFileSync } from "node:fs"
-import { randomUUID } from "node:crypto"
 import { expect, test, travelled } from "./app"
 
 /** From the first frame that shows the confirmed change to the first frame with a cue. */
@@ -12,17 +11,12 @@ test("first cue latency over five runs", async ({ app }) => {
     const from = (await app.samples()).length
     // No hint: the tentative outline would otherwise count as a cue.
     await app.edit("app/Hero.tsx", text, next, { tool: "Write" })
-    await app.page.waitForFunction(
-      (from) =>
-        (window as unknown as { samples: { tag: unknown }[] }).samples
-          .slice(from)
-          .some((s) => s.tag),
-      from,
-    )
+    await app.page.waitForFunction((from) => window.samples.slice(from).some((s) => s.tag), from)
     const samples = (await app.samples()).slice(from)
     const changed = samples.find((s) => s.h1 === next)!.t
     latencies.push(Math.round(samples.find((s) => s.tag)!.t - changed))
     text = next
+    // Until the cue is over and the page is measured again.
     await app.page.waitForTimeout(2500)
   }
   console.log("first cue latency (ms):", latencies.join(", "))
@@ -33,12 +27,10 @@ test("first cue latency over five runs", async ({ app }) => {
 /** 190 elements are pushed down by one new line, and each of them is held and moved. */
 test("frame times while 190 elements make room", async ({ app }) => {
   await app.open("/many")
+  // Frames of the page at rest, to compare with.
   await app.page.waitForTimeout(1000)
   const idle = (await app.samples()).slice(-40)
-  const call = { id: randomUUID(), file: "app/many/page.tsx", tool: "Write" as const }
-  await app.hook({ ...call, phase: "PreToolUse" })
-  app.write("app/many/page.tsx", ["{/* slot */}", '<p key="top">Pushed from the top</p>'])
-  await app.hook({ ...call, phase: "PostToolUse" })
+  await app.rewrite("app/many/page.tsx", ["{/* slot */}", '<p key="top">Pushed from the top</p>'])
   const samples = await app.playback()
   const pushed = travelled(samples, (s) => s.crowd?.y)
   expect(pushed.distance).toBeGreaterThan(15)

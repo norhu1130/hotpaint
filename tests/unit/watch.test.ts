@@ -1,14 +1,15 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, expect, test } from "vitest"
 import { watchProject, type FileChange } from "../../src/server/watch"
+import { tempFolder } from "./folder"
 
 let stop = () => {}
 afterEach(() => stop())
 
 async function project() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "hotpaint watch ")))
+  const root = tempFolder("watch")
   mkdirSync(join(root, "app"))
   mkdirSync(join(root, "node_modules/x"), { recursive: true })
   writeFileSync(join(root, "app/page.tsx"), "<h1>Old words</h1>")
@@ -85,7 +86,7 @@ test("only the top of a package has build output, further down it is a route", a
 })
 
 test("packages of the same workspace are watched, others next to them are not", async () => {
-  const top = realpathSync(mkdtempSync(join(tmpdir(), "hotpaint workspace ")))
+  const top = tempFolder("workspace")
   const write = (file: string, text: string) => {
     mkdirSync(dirname(join(top, file)), { recursive: true })
     writeFileSync(join(top, file), text)

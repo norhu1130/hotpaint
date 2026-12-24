@@ -1,9 +1,8 @@
+import { wait } from "../shared/wait"
 /** Time to find the next place before something moves there. */
 const PAUSE = 400
 /** How often a live edit is looked for that has yet to reach the page. */
 const POLL = 100
-
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /** Plays one missed edit after another, until none is left or somebody stops it. */
 export class Tour {
