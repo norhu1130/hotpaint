@@ -6,6 +6,7 @@ import { doctor } from "./doctor"
 import { init } from "./init"
 import { UserError } from "./project"
 import { remove } from "./remove"
+import { reviewApp } from "../review"
 import { runAgent } from "./run"
 
 declare const __HOTPAINT_VERSION__: string
@@ -20,13 +21,26 @@ const HELP = `Hotpaint ${__HOTPAINT_VERSION__}
   hotpaint run [--as <name>] -- <agent> [options]
                                         Start an agent that has no hooks. Every edit made
                                         while it runs carries its name
+  hotpaint review [<branch>] [--pages <list>]
+                                        Compare the app with how it was on another branch.
+                                        Writes a report with animations and pictures
   hotpaint doctor                       Check the setup and the connection
   hotpaint remove                       Undo the setup
 
   --yes, -y  Do not ask. Also the case in CI and without a terminal.
   --agents   ${TARGETS.map(({ id }) => id).join(", ")}
              or all. Defaults to Claude Code and the agents found on this computer.
-  --from     Package or tarball to install. Defaults to hotpaint@${__HOTPAINT_VERSION__}.`
+  --from     Package or tarball to install. Defaults to hotpaint@${__HOTPAINT_VERSION__}.
+
+  For review:
+  --pages    Paths to compare, such as /,/pricing. Defaults to /.
+  --before, --after
+             Addresses of versions that are running already, such as a preview deployment.
+  --size     Size of the window. Defaults to 1280x800.
+  --out      Folder of the report. Defaults to hotpaint-review.
+  --install  Command that installs the packages of the old version.
+  --start    Command that starts the app on the port in $PORT. Next.js and Vite need none.
+  --browser  Path of Chrome.`
 
 async function main(argv: string[]): Promise<number> {
   const root = realpathSync(process.cwd())
@@ -59,6 +73,24 @@ async function main(argv: string[]): Promise<number> {
         options: { as: { type: "string" } },
       })
       return runAgent(root, split < 0 ? rest : rest.slice(split + 1), values.as)
+    }
+    case "review": {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        allowPositionals: true,
+        options: {
+          pages: { type: "string", multiple: true },
+          before: { type: "string" },
+          after: { type: "string" },
+          size: { type: "string" },
+          out: { type: "string" },
+          install: { type: "string" },
+          start: { type: "string" },
+          browser: { type: "string" },
+        },
+      })
+      if (positionals.length > 1) throw new UserError("Name one branch to compare with.")
+      return reviewApp(root, { ...values, base: positionals[0] })
     }
     case "doctor":
       parseArgs({ args: rest, options: {} })

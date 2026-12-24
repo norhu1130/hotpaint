@@ -19,6 +19,8 @@ export type Sample = {
   proxy: Box | null
   proxyText: string
   proxyColor: string | null
+  /** Color of the text on the copy. */
+  lineColor: string | null
   marked: string | null
   clipped: boolean
   /** Every old text selected in this frame. */
@@ -100,6 +102,7 @@ function record() {
       proxy: boxOf(proxy),
       proxyText: root?.querySelector(".line span:first-child")?.textContent ?? "",
       proxyColor: proxy ? getComputedStyle(proxy).backgroundColor : null,
+      lineColor: proxy?.firstElementChild ? getComputedStyle(proxy.firstElementChild).color : null,
       marked: mark?.textContent ?? null,
       clipped:
         mark && mask

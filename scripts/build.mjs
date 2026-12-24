@@ -37,6 +37,15 @@ const results = await Promise.all([
     // Prefer jsonc-parser's ESM build: its UMD build hides requires from esbuild.
     mainFields: ["module", "main"],
   }),
+  // Runs in the browser that `hotpaint review` starts, and never in the app of a user.
+  build({
+    ...shared,
+    entryPoints: ["src/review/page.ts"],
+    outfile: "dist/review.js",
+    platform: "browser",
+    format: "iife",
+    target: "es2022",
+  }),
   build({ ...node, entryPoints: ["src/hooks/hook.ts"], outfile: "dist/hook.cjs" }),
   build({
     ...node,

@@ -133,7 +133,14 @@ export class Registry {
   private intersection: IntersectionObserver
   private resize: ResizeObserver
 
-  constructor(onResize: () => void) {
+  /**
+   * `everywhere` also measures what is out of view, and more of it. That takes longer than a
+   * page that somebody uses can wait.
+   */
+  constructor(
+    onResize: () => void,
+    private everywhere = false,
+  ) {
     this.intersection = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         this.onScreen.set(entry.target, entry.isIntersecting)
@@ -237,7 +244,7 @@ export class Registry {
     const animated = animatedElements()
     for (const element of this.candidates) {
       if (!element.isConnected) continue
-      if (frame.size >= MAX_TARGETS) {
+      if (frame.size >= MAX_TARGETS && !this.everywhere) {
         outside.add(this.uid(element))
         continue
       }
@@ -246,14 +253,16 @@ export class Registry {
         continue
       }
       // Unknown means the observer has not reported yet. Measure those directly.
-      if (this.onScreen.get(element) === false) {
+      if (this.onScreen.get(element) === false && !this.everywhere) {
         // Not intersecting is either off screen or not rendered at all.
         if (element.getClientRects().length > 0) outside.add(this.uid(element))
         continue
       }
       const snapshot = this.read(element, revision, scroll)
       if (snapshot.visible) frame.set(snapshot.uid, snapshot)
-      else if (isShown(element, snapshot)) outside.add(snapshot.uid)
+      else if (isShown(element, snapshot))
+        if (this.everywhere) frame.set(snapshot.uid, { ...snapshot, visible: true })
+        else outside.add(snapshot.uid)
     }
     frame.outside = outside
     frame.animating = animating
@@ -281,7 +290,7 @@ export class Registry {
     }
   }
 
-  private uid(element: Element): string {
+  uid(element: Element): string {
     let uid = this.uids.get(element)
     if (!uid) {
       uid = `n${this.nextUid++}`

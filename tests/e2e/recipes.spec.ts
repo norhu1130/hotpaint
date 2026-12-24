@@ -241,3 +241,25 @@ test("E35 what a page keeps changing by itself is never Claude's", async ({ app 
   const samples = (await app.samples()).filter((sample) => sample.t >= from)
   expect(count(samples, (s) => s.tag || s.pointer || s.outline)).toBe(0)
 })
+
+test("E72 a button that moves and changes its colors takes its old text color along", async ({
+  app,
+}) => {
+  await app.open("/")
+  const file = "app/Hero.tsx"
+  const call = { id: randomUUID(), file, tool: "Write" as const }
+  await app.hook({ ...call, phase: "PreToolUse" })
+  app.write(
+    file,
+    ["flex-start", "flex-end"],
+    ['backgroundColor: "#171717"', 'backgroundColor: "#f2c14e"'],
+    ['color: "white"', 'color: "#17302f"'],
+  )
+  await app.hook({ ...call, phase: "PostToolUse" })
+  const samples = await app.playback()
+  expect(count(samples, named)).toBe(1)
+  const colors = samples.flatMap((s) => (s.lineColor ? [s.lineColor] : []))
+  // Dark text on the button that is still dark could not be read.
+  expect(colors[0]).toBe("rgb(255, 255, 255)")
+  expect(new Set(colors).size).toBeGreaterThan(3)
+})

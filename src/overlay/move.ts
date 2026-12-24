@@ -35,6 +35,9 @@ export async function playMove(
     proxy.style.transform = shift
     proxy.style.backgroundColor = old.backgroundColor
     proxy.style.color = old.color
+    // The line carries the new color of the text. Let it follow the box instead.
+    const line = proxy.firstElementChild as HTMLElement | null
+    if (line) line.style.color = "inherit"
     stage.proxies.append(maskFor(to, surface), proxy)
   }
 

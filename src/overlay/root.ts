@@ -123,7 +123,8 @@ export class Overlay {
     pointers: document.createElement("div"),
   }
 
-  constructor(onToggle: () => void) {
+  /** Without `onToggle` there is no button, only what is drawn. */
+  constructor(onToggle?: () => void) {
     const shadow = this.host.attachShadow({ mode: "open" })
     // Constructed stylesheets keep working under a strict style-src policy.
     const sheet = new CSSStyleSheet()
@@ -145,7 +146,7 @@ export class Overlay {
     this.chip.className = "chip"
     this.chip.type = "button"
     this.chip.append(dot, this.status)
-    this.chip.addEventListener("click", onToggle)
+    if (onToggle) this.chip.addEventListener("click", onToggle)
     for (const button of [this.showNext, this.showAll, this.dismiss]) {
       button.className = "offer"
       button.type = "button"
@@ -157,7 +158,7 @@ export class Overlay {
     this.missed.append(this.showNext, this.showAll, this.dismiss)
     this.dock.className = "dock"
     this.dock.append(this.missed, this.chip)
-    shadow.append(this.dock)
+    if (onToggle) shadow.append(this.dock)
     this.ensureMounted()
     window.addEventListener("resize", () => this.placeChip(), { passive: true })
   }

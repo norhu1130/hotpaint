@@ -101,6 +101,14 @@ export function install(root: string, { name }: Manager, from: string): Result {
   return call(root, name, [...verb, ...rootFlag(root, name), spec])
 }
 
+/** Installs exactly what the lockfile says, into a folder without packages. */
+export function freshInstall(root: string, { name, files }: Manager): string {
+  if (!files.some((file) => existsSync(file))) return `${name} install`
+  if (name === "npm") return "npm ci"
+  const old = name === "yarn" && call(root, "yarn", ["--version"]).output.startsWith("1.")
+  return `${name} install ${name === "yarn" && !old ? "--immutable" : "--frozen-lockfile"}`
+}
+
 export function uninstall(root: string, { name }: Manager): Result {
   const verb = name === "npm" ? "uninstall" : "remove"
   return call(root, name, [verb, ...(name === "yarn" ? rootFlag(root, name) : []), "hotpaint"])
