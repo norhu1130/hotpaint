@@ -83,7 +83,7 @@ Everything stays on your machine. There is no telemetry, and production builds c
 
 ## Good to know
 
-- Hotpaint needs Next.js 15.3 to 16, Nuxt 4, or Vite 6 to 8. It is tested on macOS, not yet on Windows or Linux.
+- Hotpaint needs Next.js 15.3 to 16, Nuxt 4, or Vite 6 to 8. It is tested on macOS and Linux, not yet on Windows.
 - It tells whose edit it is by time. If you save a file while your agent is working, your change can carry the agent's name.
 - It stays off in browsers that a program controls, so an agent that checks its work on a screenshot sees the finished page.
 - It animates what is in view. When it cannot tell what changed, you get a plain outline or nothing.

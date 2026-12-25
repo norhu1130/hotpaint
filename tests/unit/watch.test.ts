@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, expect, test } from "vitest"
@@ -175,4 +175,44 @@ test("a component whose styles alone changed counts as a stylesheet", async () =
   writeFileSync(file, "<template><p>Hi all</p></template>\n<style>p { color: blue }</style>")
   await until(3)
   expect(seen.map(({ kind }) => kind)).toEqual(["markup", "style", "markup"])
+})
+
+test("a file that is replaced by a new one is still followed afterwards", async () => {
+  const { root, seen, until } = await project()
+  const file = join(root, "app/page.tsx")
+  // How `sed -i`, many editors and agents save.
+  const replace = (text: string) => {
+    writeFileSync(join(root, "app/.page.tmp"), text)
+    renameSync(join(root, "app/.page.tmp"), file)
+  }
+  replace("<h1>Second words</h1>")
+  await until(1)
+  replace("<h1>Third words</h1>")
+  await until(2)
+  writeFileSync(file, "<h1>Fourth words</h1>")
+  await until(3)
+  expect(seen.map(({ added }) => added)).toEqual([
+    ["t:Second words"],
+    ["t:Third words"],
+    ["t:Fourth words"],
+  ])
+})
+
+test("folders that are moved or made again are followed", async () => {
+  const { root, seen, until } = await project()
+  renameSync(join(root, "app"), join(root, "pages"))
+  await until(4)
+  expect(seen.map(({ file }) => file).sort()).toEqual([
+    "app/page.tsx",
+    "app/site.css",
+    "pages/page.tsx",
+    "pages/site.css",
+  ])
+  writeFileSync(join(root, "pages/page.tsx"), "<h1>Moved words</h1>")
+  expect((await until(5))[4]).toMatchObject({ file: "pages/page.tsx", added: ["t:Moved words"] })
+  mkdirSync(join(root, "app/deep/er"), { recursive: true })
+  writeFileSync(join(root, "app/deep/er/Card.tsx"), "<p>Deep words</p>")
+  expect((await until(6))[5]).toMatchObject({ file: "app/deep/er/Card.tsx" })
+  rmSync(join(root, "app"), { recursive: true })
+  expect((await until(7))[6]).toMatchObject({ removed: ["t:Deep words"] })
 })

@@ -55,7 +55,10 @@ export async function serve(
   args: string[],
   ready = /ready/i,
 ): Promise<Server> {
-  const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"] })
+  // npm passes a signal on to a shell, and not every shell passes it on to the server. As with
+  // Ctrl+C in a terminal, all of them get it.
+  const group = command === "npm"
+  const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"], detached: group })
   let output = ""
   const exited = new Promise<number | null>((done) => child.once("close", (code) => done(code)))
   const url = await new Promise<string>((found, failed) => {
@@ -74,7 +77,8 @@ export async function serve(
     output: () => output,
     exited,
     stop(signal = "SIGINT") {
-      if (child.exitCode === null && child.signalCode === null) child.kill(signal)
+      if (child.exitCode === null && child.signalCode === null)
+        process.kill(group ? -child.pid! : child.pid!, signal)
       return exited
     },
   }

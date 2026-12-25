@@ -21,7 +21,7 @@ const dependenciesOf = (folder: string): string[] => {
 function locate(folder: string, name: string): string | null {
   for (let at = folder; ; at = dirname(at)) {
     const path = join(at, "node_modules", name)
-    if (existsSync(path)) return realpathSync(path)
+    if (existsSync(path)) return realpathSync.native(path)
     if (dirname(at) === at) return null
   }
 }
@@ -31,7 +31,7 @@ function locate(folder: string, name: string): string | null {
  * links them into `node_modules`, so they are the ones whose real folder is outside of it.
  */
 export function linkedPackages(root: string): string[] {
-  const top = realpathSync(root)
+  const top = realpathSync.native(root)
   const found = new Set<string>()
   const queue = [top]
   for (let folder = queue.shift(); folder !== undefined; folder = queue.shift())

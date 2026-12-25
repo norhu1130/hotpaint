@@ -72,8 +72,13 @@ for (const { name, title, config, page: file, build, keeps } of APPS)
         .toContain("Lunch is ready</h1>")
       const app = new App(dir, server, page)
       await app.open()
-      await page.getByRole("button", { name: "Order" }).click()
-      await expect(page.locator("output")).toHaveText("1")
+      // The button of a page from the server does nothing until its scripts have started.
+      const ordered = page.locator("output")
+      await expect(async () => {
+        if ((await ordered.textContent()) === "0")
+          await page.getByRole("button", { name: "Order" }).click()
+        await expect(ordered).toHaveText("1", { timeout: 500 })
+      }).toPass()
       // The click must be long enough ago that the edit does not count as an effect of it.
       await page.waitForTimeout(1200)
       await app.edit(file, "Lunch is ready", "Dinner is served")

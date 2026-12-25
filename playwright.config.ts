@@ -7,8 +7,8 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 8000 },
   fullyParallel: true,
-  // Every worker runs its own Next.js dev server.
-  workers: 3,
+  // Every worker runs its own Next.js dev server. The machines of GitHub are small.
+  workers: process.env.CI ? 2 : 3,
   retries: 0,
   reporter: [["list"], ["json", { outputFile: "evidence/e2e-results.json" }]],
   projects: [

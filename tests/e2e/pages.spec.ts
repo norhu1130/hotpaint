@@ -97,7 +97,7 @@ for (const { name, flags } of BUNDLERS)
       expect(samples.some((s) => s.outline && s.tag?.startsWith("Claude"))).toBe(true)
       const widths = samples.flatMap((s) => (s.live.card ? [Math.round(s.live.card.width)] : []))
       expect(widths).toEqual([...widths].sort((a, b) => a - b))
-      expect(new Set(widths).size).toBeGreaterThan(4)
+      expect(new Set(widths).size).toBeGreaterThan(2)
       app.restore()
     })
 

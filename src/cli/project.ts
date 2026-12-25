@@ -25,7 +25,7 @@ export function readText(path: string): string | null {
 
 /** Replace a file in one step and keep its permissions. A link keeps pointing at its file. */
 export function writeText(path: string, text: string | Buffer) {
-  if (existsSync(path)) path = realpathSync(path)
+  if (existsSync(path)) path = realpathSync.native(path)
   const mode = existsSync(path) ? statSync(path).mode & 0o777 : 0o644
   const draft = join(dirname(path), `.${process.pid}.hotpaint.tmp`)
   try {

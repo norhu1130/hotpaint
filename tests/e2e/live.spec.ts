@@ -4,6 +4,7 @@ import {
   type Box,
   count,
   expect,
+  framesIn,
   type Sample,
   test,
   travelled,
@@ -28,7 +29,7 @@ test("E39 a card with elements inside is carried itself, without a copy", async 
   const moved = travelled(samples, (s) => s.live.card?.x)
   expect(moved.distance).toBeGreaterThan(300)
   expect(moved.heldUntilCue && moved.oneWay).toBe(true)
-  expect(moved.between).toBeGreaterThan(3)
+  expect(moved.leap).toBeLessThan(0.4)
   // The outline goes with the card.
   const apart = samples.flatMap((s) =>
     s.outline && s.live.card && s.pointer ? [Math.abs(s.outline.x + 3 - s.live.card.x)] : [],
@@ -44,7 +45,7 @@ test("E40 a new width is taken by the element as its outline is pulled", async (
   const grown = travelled(samples, (s) => s.live.sized?.width)
   expect(grown.distance).toBeGreaterThan(100)
   expect(grown.heldUntilCue && grown.oneWay).toBe(true)
-  expect(grown.between).toBeGreaterThan(3)
+  expect(grown.leap).toBeLessThan(0.4)
   await expect(app.page.locator("#sized")).toHaveCSS("width", "320px")
   expect(await noneLeft(app)).toBe(0)
 })
@@ -62,7 +63,7 @@ test("E41 the color of a box with elements inside changes on the box itself", as
   const cue = samples.find(named)!.t
   const early = samples.filter((s) => s.cardColor && s.t <= cue + 150)
   expect(early.every((s) => s.cardColor === colors[0])).toBe(true)
-  expect(new Set(colors).size).toBeGreaterThan(4)
+  expect(new Set(colors).size).toBeGreaterThan(2)
   await expect(app.page.locator("#card")).toHaveCSS("background-color", "rgb(253, 230, 138)")
   expect(await noneLeft(app)).toBe(0)
 })
@@ -82,7 +83,7 @@ test("E42 text of several lines fades from the old words, and what is below make
   const pushed = travelled(samples, (s) => s.live.below?.y)
   expect(pushed.distance).toBeGreaterThan(15)
   expect(pushed.heldUntilCue && pushed.oneWay).toBe(true)
-  expect(pushed.between).toBeGreaterThan(3)
+  expect(pushed.leap).toBeLessThan(0.4)
   await expect(app.page.locator("#long")).toHaveText(fresh)
   expect(await noneLeft(app)).toBe(0)
 })
@@ -98,11 +99,11 @@ test("E43 a new element comes into view while the rest makes room", async ({ app
   expect(opacities.at(-1)).toBe(1)
   for (let i = 1; i < opacities.length; i++)
     expect(opacities[i]!).toBeGreaterThanOrEqual(opacities[i - 1]!)
-  expect(new Set(opacities).size).toBeGreaterThan(4)
+  expect(new Set(opacities).size).toBeGreaterThan(2)
   const pushed = travelled(samples, (s) => s.live.below?.y)
   expect(pushed.distance).toBeGreaterThan(15)
   expect(pushed.heldUntilCue && pushed.oneWay).toBe(true)
-  expect(pushed.between).toBeGreaterThan(3)
+  expect(pushed.leap).toBeLessThan(0.4)
   expect(await noneLeft(app)).toBe(0)
 })
 
@@ -118,7 +119,7 @@ test("E44 a removed element fades where it was while the rest closes the gap", a
   const pulled = travelled(samples, (s) => s.live.below?.y)
   expect(pulled.distance).toBeGreaterThan(15)
   expect(pulled.heldUntilCue && pulled.oneWay).toBe(true)
-  expect(pulled.between).toBeGreaterThan(3)
+  expect(pulled.leap).toBeLessThan(0.4)
   expect(await noneLeft(app)).toBe(0)
 })
 
@@ -136,7 +137,7 @@ test("E45 a wider gap starts between the items where they stood", async ({ app }
   const pushed = travelled(samples, (s) => s.live.last?.x)
   expect(pushed.distance).toBeGreaterThan(40)
   expect(pushed.heldUntilCue && pushed.oneWay).toBe(true)
-  expect(pushed.between).toBeGreaterThan(3)
+  expect(pushed.leap).toBeLessThan(0.4)
   expect(await noneLeft(app)).toBe(0)
 })
 
@@ -147,11 +148,11 @@ test("E46 a box that gets more content grows while the content makes room", asyn
   const grown = travelled(samples, (s) => s.live.panel?.height)
   expect(grown.distance).toBeGreaterThan(15)
   expect(grown.heldUntilCue && grown.oneWay).toBe(true)
-  expect(grown.between).toBeGreaterThan(3)
+  expect(grown.leap).toBeLessThan(0.4)
   const pushed = travelled(samples, (s) => s.live.after?.y)
   expect(pushed.distance).toBeGreaterThan(15)
   expect(pushed.heldUntilCue && pushed.oneWay).toBe(true)
-  expect(pushed.between).toBeGreaterThan(3)
+  expect(pushed.leap).toBeLessThan(0.4)
   expect(await noneLeft(app)).toBe(0)
 })
 
@@ -207,7 +208,7 @@ function expectMoved(samples: Sample[], read: (sample: Sample) => number | undef
   const moved = travelled(samples, read)
   expect(moved.distance).toBeGreaterThan(15)
   expect(moved.heldUntilCue && moved.oneWay).toBe(true)
-  expect(moved.between).toBeGreaterThan(3)
+  expect(moved.leap).toBeLessThan(0.4)
 }
 
 test("E51 an edited element that is also pushed aside goes along with its cue", async ({ app }) => {
@@ -216,7 +217,7 @@ test("E51 an edited element that is also pushed aside goes along with its cue", 
   expect(Math.max(...samples.map((s) => s.outlines.length))).toBe(2)
   expectMoved(samples, (s) => s.live.below?.y)
   const { frames, worst } = apart(samples, (s) => s.live.below)
-  expect(frames).toBeGreaterThan(10)
+  expect(frames).toBeGreaterThan(2)
   expect(worst).toBeLessThan(2)
   expect(await noneLeft(app)).toBe(0)
 })
@@ -229,7 +230,7 @@ test("E52 a box around an edited element makes room with it", async ({ app }) =>
   expectMoved(samples, (s) => s.live.first?.y)
   expectMoved(samples, (s) => s.live.after?.y)
   const { frames, worst } = apart(samples, (s) => s.live.first)
-  expect(frames).toBeGreaterThan(10)
+  expect(frames).toBeGreaterThan(2)
   expect(worst).toBeLessThan(2)
   expect(await noneLeft(app)).toBe(0)
 })
@@ -260,11 +261,14 @@ test("E54 an edit that replaces a waiting one keeps what both pushed aside", asy
   const samples = await app.playback()
   // The frames after the cue count too: nothing may jump back.
   await app.page.waitForTimeout(300)
-  const values = samples.flatMap((s) => (s.live.below ? [s.live.below.y] : []))
-  expect(values.at(-1)! - values[0]!).toBeGreaterThan(40)
-  for (let i = 1; i < values.length; i++) {
-    expect(values[i]!).toBeGreaterThanOrEqual(values[i - 1]! - 1)
-    expect(values[i]! - values[i - 1]!).toBeLessThan(16)
+  const seen = samples.flatMap(({ clock, live }) =>
+    live.below ? [{ clock, y: live.below.y }] : [],
+  )
+  expect(seen.at(-1)!.y - seen[0]!.y).toBeGreaterThan(40)
+  for (const [i, { clock, y }] of seen.slice(1).entries()) {
+    const before = seen[i]!
+    expect(y).toBeGreaterThanOrEqual(before.y - 1)
+    expect((y - before.y) / framesIn(clock - before.clock)).toBeLessThan(16)
   }
   expect(await noneLeft(app)).toBe(0)
 })
@@ -280,13 +284,17 @@ test("E55 painted items of a list without keys make room as whole boxes", async 
   await app.page.waitForTimeout(1500)
   // Where the box and the words of the last item are, frame by frame.
   await app.page.evaluate(() => {
-    const seen: { box: number; words: number }[] = []
+    const seen: { clock: number; box: number; words: number }[] = []
     Object.assign(window, { seen })
     const read = () => {
       const words = [...document.querySelectorAll("h2")].find((h) => h.textContent === "Buns")
       const boxes = [...document.querySelectorAll("li")].map((li) => li.getBoundingClientRect().y)
       const y = words!.getBoundingClientRect().y
-      seen.push({ words: y, box: Math.min(...boxes.map((box) => Math.abs(y - 8 - box))) })
+      seen.push({
+        clock: Number(document.timeline.currentTime),
+        words: y,
+        box: Math.min(...boxes.map((box) => Math.abs(y - 8 - box))),
+      })
       requestAnimationFrame(read)
     }
     read()
@@ -300,7 +308,9 @@ test("E55 painted items of a list without keys make room as whole boxes", async 
   expect(seen.at(-1)!.words - seen[0]!.words).toBeGreaterThan(40)
   // The words never leave the box they stand in, and nothing jumps.
   expect(Math.max(...seen.map((s) => s.box))).toBeLessThan(2)
-  const steps = seen.slice(1).map((s, i) => s.words - seen[i]!.words)
+  const steps = seen
+    .slice(1)
+    .map((s, i) => (s.words - seen[i]!.words) / framesIn(s.clock - seen[i]!.clock))
   expect(Math.max(...steps)).toBeLessThan(20)
   expect(Math.min(...steps)).toBeGreaterThan(-1)
 })

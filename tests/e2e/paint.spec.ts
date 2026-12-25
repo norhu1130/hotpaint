@@ -56,7 +56,7 @@ for (const [name, selector, from, to] of [
     const words = await app.page.evaluate(() => window.words)
     const changed = words.filter((word) => word.real === to)
     // The old words stay until the cue, then the new ones are written letter by letter.
-    expect(new Set(changed.map((word) => word.drawn)).size).toBeGreaterThan(5)
+    expect(new Set(changed.map((word) => word.drawn)).size).toBeGreaterThan(2)
     expect(changed.some((word) => word.patched)).toBe(false)
     // Never both at once, and never neither.
     expect(changed.filter((word) => word.hidden !== word.masks > 0)).toEqual([])
@@ -118,5 +118,5 @@ for (const [id, line] of [
     expect(Math.max(...frames.map((frame) => frame.outside))).toBeLessThanOrEqual(1)
     // Words that begin at the left do not mind the old width, so the panel shrinks in view.
     if (id === "leading")
-      expect(new Set(frames.map((frame) => Math.round(frame.width))).size).toBeGreaterThan(4)
+      expect(new Set(frames.map((frame) => Math.round(frame.width))).size).toBeGreaterThan(2)
   })

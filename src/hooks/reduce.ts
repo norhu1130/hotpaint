@@ -76,13 +76,16 @@ const PATHS = [...FILE_PATHS, "filePath", "path", "Path", "target_file"]
 
 const asString = (value: unknown) => (typeof value === "string" && value !== "" ? value : null)
 
-/** Resolve links even when the file itself does not exist yet. */
+/**
+ * Resolve links even when the file itself does not exist yet. The native function also gives
+ * names as they are on disk, where the system takes `~/documents` for `~/Documents`.
+ */
 function canonical(path: string): string {
   let existing = path
   const missing: string[] = []
   for (;;) {
     try {
-      return join(realpathSync(existing), ...missing)
+      return join(realpathSync.native(existing), ...missing)
     } catch {
       const parent = dirname(existing)
       if (parent === existing) return path
@@ -179,7 +182,7 @@ export function reduceHook(
       : (asString(input.tool_use_id) ??
         asString(call.id) ??
         `${tool}:${JSON.stringify(input.tool_input ?? call.args ?? null)}`)
-  const root = realpathSync(context.root)
+  const root = realpathSync.native(context.root)
   const cwd = asString(input.cwd) ?? root
 
   // A tool with a file path writes that file and nothing else.

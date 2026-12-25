@@ -34,7 +34,12 @@ const CASES: Case[] = [
     source: "@yarnpkg/cli-dist@4",
     command: "yarn",
     lock: "yarn.lock",
-    files: { ".yarnrc.yml": "nodeLinker: node-modules\nenableTelemetry: false\n", "yarn.lock": "" },
+    files: {
+      // On a build server, Yarn refuses to write a lockfile unless told otherwise.
+      ".yarnrc.yml":
+        "nodeLinker: node-modules\nenableTelemetry: false\nenableImmutableInstalls: false\n",
+      "yarn.lock": "",
+    },
   },
   { name: "Bun", source: "bun@1", command: "bun", lock: "bun.lock" },
   {

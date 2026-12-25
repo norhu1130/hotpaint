@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
 import { HOOK_MATCHER } from "../../src/cli/agents"
@@ -122,3 +122,15 @@ test("a tool that waits for the user or a subagent claims nothing", () => {
     ).toBeNull()
   expect(reduceHook({ ...fixtures[0]!, tool_name: "Bash", tool_input: {} }, context)).not.toBeNull()
 })
+
+// Only where the system does not tell the two apart, as on macOS and Windows.
+test.runIf(existsSync(join(root, "APP/HERO.tsx")))(
+  "a file named in other capital letters is the same file",
+  () => {
+    const event = reduceHook(
+      { ...fixtures[0]!, tool_input: { file_path: join(root, "APP/Hero.tsx"), old_string: "x" } },
+      context,
+    )
+    expect(event?.file).toBe(fileAlias("token", "app/Hero.tsx"))
+  },
+)

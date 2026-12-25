@@ -1,9 +1,10 @@
-import { readdirSync, readFileSync, realpathSync, statSync, watch, type FSWatcher } from "node:fs"
+import { readdirSync, readFileSync, realpathSync, statSync, watch } from "node:fs"
 import { isAbsolute, join, relative, sep } from "node:path"
 import { messageOf } from "../shared/errors"
 import { ignored, kindOf } from "./files"
 import { linkedPackages } from "./packages"
 import { tokenDelta } from "./tokens"
+import { watchTree, type Tree } from "./tree"
 
 const MAX_FILE = 512 * 1024
 const MAX_TOTAL = 64 * 1024 * 1024
@@ -45,6 +46,22 @@ function read(path: string): Content {
   }
 }
 
+/** The UI files in a folder of a package, as paths inside of the package. */
+function* uiFiles(top: string, folder = ""): Generator<string> {
+  let entries
+  try {
+    entries = readdirSync(join(top, folder), { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const entry of entries) {
+    const file = folder ? `${folder}/${entry.name}` : entry.name
+    if (ignored(file)) continue
+    if (entry.isDirectory()) yield* uiFiles(top, file)
+    else if (entry.isFile() && kindOf(file)) yield file
+  }
+}
+
 /** The files as they were before, up to a limit for all of them together. */
 class Contents {
   private known = new Map<string, Content>()
@@ -66,20 +83,16 @@ class Contents {
   }
 
   /** Read every UI file of a package. */
-  scan(top: string, folder = "") {
-    let entries
-    try {
-      entries = readdirSync(join(top, folder), { withFileTypes: true })
-    } catch {
-      return
+  scan(top: string) {
+    for (const file of uiFiles(top)) {
+      if (this.known.size >= MAX_FILES) return
+      this.set(join(top, file), read(join(top, file)))
     }
-    for (const entry of entries) {
-      const file = folder ? `${folder}/${entry.name}` : entry.name
-      if (ignored(file) || this.known.size >= MAX_FILES) continue
-      const path = join(top, file)
-      if (entry.isDirectory()) this.scan(top, file)
-      else if (entry.isFile() && kindOf(file)) this.set(path, read(path))
-    }
+  }
+
+  /** The files known in a folder. */
+  within(folder: string): string[] {
+    return [...this.known.keys()].filter((path) => path.startsWith(folder + sep))
   }
 }
 
@@ -96,7 +109,7 @@ export type Watch = {
  * difference.
  */
 export function watchProject(project: string, onChange: (change: FileChange) => void): Watch {
-  const root = realpathSync(project)
+  const root = realpathSync.native(project)
   const contents = new Contents()
   const timers = new Map<string, NodeJS.Timeout>()
   /** Look at a file after a moment, in place of a look that was planned before. */
@@ -132,7 +145,7 @@ export function watchProject(project: string, onChange: (change: FileChange) => 
     })
   }
 
-  const watchers: FSWatcher[] = []
+  const watchers: Tree[] = []
   const failed = (error: unknown) => {
     // Without a watcher there are no cues, and the app runs as before.
     const reason = messageOf(error)
@@ -141,12 +154,22 @@ export function watchProject(project: string, onChange: (change: FileChange) => 
   const tops = [root, ...linkedPackages(root)]
   for (const top of tops) {
     contents.scan(top)
+    const changed = (event: string, file: string) => {
+      if (ignored(file)) return
+      const path = join(top, file)
+      if (kindOf(file)) return plan(path, SETTLE, true)
+      if (event !== "rename") return
+      // A folder that came or went. The system says nothing about the files in it.
+      const inside = [...uiFiles(top, file)].map((name) => join(top, name))
+      for (const each of new Set([...contents.within(path), ...inside])) plan(each, SETTLE, true)
+    }
+    if (process.platform === "linux") {
+      watchers.push(watchTree(top, { skip: ignored, changed, failed }))
+      continue
+    }
     try {
-      const watcher = watch(top, { recursive: true }, (_, name) => {
-        if (!name) return
-        const file = name.split(sep).join("/")
-        if (ignored(file) || !kindOf(file)) return
-        plan(join(top, file), SETTLE, true)
+      const watcher = watch(top, { recursive: true }, (event, name) => {
+        if (name) changed(event, name.split(sep).join("/"))
       })
       watcher.on("error", failed)
       watchers.push(watcher)
@@ -158,7 +181,7 @@ export function watchProject(project: string, onChange: (change: FileChange) => 
     check(asked) {
       let path: string
       try {
-        path = realpathSync(asked)
+        path = realpathSync.native(asked)
       } catch {
         // Deleted. The watcher tells.
         return

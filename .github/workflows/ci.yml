@@ -95,6 +95,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      # Ubuntu lets only programs it knows make a sandbox, and the Chromium of Playwright is none.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The timing project needs a machine without other work, which a shared runner is not.
       - run: npx playwright test --project=chromium --shard=${{ matrix.shard }}/4
       - if: matrix.shard == 4

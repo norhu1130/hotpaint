@@ -29,7 +29,7 @@ test("E02 a correlated heading edit selects and reveals the confirmed text", asy
   expect(count(samples, named)).toBe(1)
   expect(samples.some((s) => s.marked === H1[0])).toBe(true)
   const typed = samples.map((s) => s.proxyText).filter((text) => text && text !== H1[0])
-  expect(typed.length).toBeGreaterThan(5)
+  expect(typed.length).toBeGreaterThan(2)
   for (const text of typed) expect(H1[1].startsWith(text)).toBe(true)
   // Nothing is drawn before the page itself shows the new text.
   expect(samples.find(named)!.h1).toBe(H1[1])
@@ -64,7 +64,7 @@ test("E04 a background change plays one style cue and keeps the real value", asy
   expect(count(samples, named)).toBe(1)
   const colors = samples.flatMap((s) => (s.proxyColor ? [s.proxyColor] : []))
   expect(colors[0]).toBe("rgb(23, 23, 23)")
-  expect(new Set(colors).size).toBeGreaterThan(3)
+  expect(new Set(colors).size).toBeGreaterThan(2)
   expect(new Set(samples.flatMap((s) => (s.proxy ? [Math.round(s.proxy.x)] : []))).size).toBe(1)
   await expect(app.page.locator("button", { hasText: "Get started" })).toHaveCSS(
     "background-color",

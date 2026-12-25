@@ -43,7 +43,7 @@ const HELP = `Hotpaint ${__HOTPAINT_VERSION__}
   --browser  Path of Chrome.`
 
 async function main(argv: string[]): Promise<number> {
-  const root = realpathSync(process.cwd())
+  const root = realpathSync.native(process.cwd())
   const [command, ...rest] = argv
   switch (command) {
     case "init": {

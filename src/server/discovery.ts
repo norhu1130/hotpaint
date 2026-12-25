@@ -24,7 +24,7 @@ function directory(): string {
 }
 
 export function discoveryPath(root: string): string {
-  const key = createHash("sha256").update(realpathSync(root)).digest("hex").slice(0, 32)
+  const key = createHash("sha256").update(realpathSync.native(root)).digest("hex").slice(0, 32)
   return join(directory(), `${key}.json`)
 }
 

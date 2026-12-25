@@ -9,6 +9,8 @@ import { copyApp, hotpaintDev, mustRun, NEXT, TEMPLATE, WORK, type Server } from
 export type Box = { x: number; y: number; width: number; height: number }
 export type Sample = {
   t: number
+  /** When the frame began. Animations go by this time. */
+  clock: number
   h1: string | null
   outline: Box | null
   /** Every outline that is shown. */
@@ -66,7 +68,7 @@ declare global {
     samples: Sample[]
     /** What single tests leave on the page to come back to. */
     putForward: (ms: number) => void
-    seen: { box: number; words: number }[]
+    seen: { clock: number; box: number; words: number }[]
     old: Element
     same?: boolean
   }
@@ -85,7 +87,10 @@ export type Payload = {
   old?: string
 }
 
-/** Reads the overlay once per frame. It observes only and never triggers anything. */
+/**
+ * Reads the page once per frame, as the browser is about to paint it. It observes only and
+ * never triggers anything.
+ */
 function record() {
   const samples: Sample[] = (window.samples = [])
   const boxOf = (element: Element | null | undefined) => {
@@ -105,6 +110,7 @@ function record() {
     const mask = mark?.closest<HTMLElement>(".mask")
     samples.push({
       t: performance.now(),
+      clock: Number(document.timeline.currentTime),
       h1: document.querySelector("h1")?.textContent ?? null,
       outline: boxOf(root?.querySelector(".selection")),
       outlines: [...(root?.querySelectorAll(".selection") ?? [])].flatMap((n) => boxOf(n) ?? []),
@@ -162,10 +168,21 @@ function record() {
       pageColor: document.body ? getComputedStyle(document.body).backgroundColor : "",
       crowd: boxOf(document.querySelector("main > div > span")),
     })
-    requestAnimationFrame(read)
   }
-  read()
+  // Reports once for everything it begins to observe, after all animation callbacks of the
+  // frame. Reading in one of those would miss what the ones after it still change.
+  const beforePaint = new ResizeObserver(read)
+  const next = () => {
+    requestAnimationFrame(next)
+    if (!document.documentElement) return
+    beforePaint.unobserve(document.documentElement)
+    beforePaint.observe(document.documentElement)
+  }
+  next()
 }
+
+/** How many frames of a smooth 60 per second a time is. A busy computer shows fewer. */
+export const framesIn = (duration: number) => Math.max(1, duration / (1000 / 60))
 
 export class App {
   private originals = new Map<string, string | null>()
@@ -361,13 +378,13 @@ export function travelled(samples: Sample[], read: (sample: Sample) => number | 
   const first = values.find((value) => value !== undefined)!
   const last = values.findLast((value) => value !== undefined)!
   const cue = samples.find((sample) => sample.tag !== null)?.t ?? -Infinity
-  const between = new Set(
-    values.flatMap((value) =>
-      value !== undefined && Math.abs(value - first) > 1 && Math.abs(value - last) > 1
-        ? [Math.round(value)]
-        : [],
-    ),
+  const known = samples.flatMap(({ clock }, i) =>
+    values[i] === undefined ? [] : [{ clock, value: values[i] }],
   )
+  const leaps = known.slice(1).map(({ clock, value }, i) => {
+    const before = known[i]!
+    return Math.abs(value - before.value) / framesIn(clock - before.clock)
+  })
   return {
     distance: Math.abs(last - first),
     /** No frame showed anything new before the cue was there, nor in its first 150 ms. */
@@ -381,7 +398,8 @@ export function travelled(samples: Sample[], read: (sample: Sample) => number | 
       if (value === undefined || earlier === undefined) return true
       return Math.abs(value - last) <= Math.abs(earlier - last) + 1
     }),
-    between: between.size,
+    /** The largest part of the way that was made in one frame. 1 is a jump. */
+    leap: Math.max(...leaps) / Math.abs(last - first),
   }
 }
 

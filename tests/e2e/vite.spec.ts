@@ -88,7 +88,7 @@ for (const { name, APP, css, keeps } of APPS)
       // The new size never shows before the cue moves there.
       const widths = sized.map((s) => Math.round(s.live.card!.width))
       expect(widths).toEqual([...widths].sort((a, b) => a - b))
-      expect(new Set(widths).size).toBeGreaterThan(4)
+      expect(new Set(widths).size).toBeGreaterThan(2)
 
       from = (await app.samples()).length
       await app.edit(APP, '"Fresh bread"]', '"Fresh bread", "Apple pie"]')

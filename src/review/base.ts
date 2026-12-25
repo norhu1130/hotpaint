@@ -61,8 +61,11 @@ export function findBase(root: string, given: string | undefined): Base {
  * touched. Returns the folder of the app in it.
  */
 export function checkOut(root: string, commit: string): { root: string; remove(): void } {
-  const top = realpathSync(git(root, ["rev-parse", "--show-toplevel"])!)
-  const folder = join(realpathSync(mkdtempSync(join(tmpdir(), "hotpaint-review-"))), "before")
+  const top = realpathSync.native(git(root, ["rev-parse", "--show-toplevel"])!)
+  const folder = join(
+    realpathSync.native(mkdtempSync(join(tmpdir(), "hotpaint-review-"))),
+    "before",
+  )
   const remove = () => {
     git(root, ["worktree", "remove", "--force", folder])
     rmSync(join(folder, ".."), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
@@ -74,7 +77,7 @@ export function checkOut(root: string, commit: string): { root: string; remove()
     remove()
     throw new UserError(`Git could not check out ${commit}.`)
   }
-  const app = join(folder, relative(top, realpathSync(root)))
+  const app = join(folder, relative(top, realpathSync.native(root)))
   if (!existsSync(join(app, "package.json"))) {
     remove()
     throw new UserError(`This app does not exist in ${commit} yet.`)
