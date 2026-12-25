@@ -33,7 +33,8 @@ export function copyApp(from: string, to: string) {
   mkdirSync(WORK, { recursive: true })
   if (process.platform === "darwin") mustRun(WORK, "cp", ["-cR", from, to])
   else cpSync(from, to, { recursive: true, verbatimSymlinks: true })
-  rmSync(join(to, ".next"), { recursive: true, force: true })
+  for (const output of [".next", ".nuxt", ".output", ".svelte-kit", ".react-router"])
+    rmSync(join(to, output), { recursive: true, force: true })
 }
 
 export type Server = {
@@ -44,8 +45,16 @@ export type Server = {
   stop: (signal?: NodeJS.Signals) => Promise<number | null>
 }
 
-/** Start a command that prints the banner of Next.js or Vite and wait until it serves requests. */
-export async function serve(cwd: string, command: string, args: string[]): Promise<Server> {
+/**
+ * Start a command that prints the banner of a dev server and wait until it serves requests.
+ * React Router has no word that says so. Its address comes last.
+ */
+export async function serve(
+  cwd: string,
+  command: string,
+  args: string[],
+  ready = /ready/i,
+): Promise<Server> {
   const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"] })
   let output = ""
   const exited = new Promise<number | null>((done) => child.once("close", (code) => done(code)))
@@ -53,7 +62,7 @@ export async function serve(cwd: string, command: string, args: string[]): Promi
     const read = (chunk: Buffer) => {
       output = stripVTControlCharacters(output + chunk)
       const match = /Local:\s+(http:\/\/\S+)/.exec(output)
-      if (match && /ready/i.test(output)) found(match[1]!)
+      if (match && ready.test(output)) found(match[1]!)
     }
     child.stdout.on("data", read)
     child.stderr.on("data", read)

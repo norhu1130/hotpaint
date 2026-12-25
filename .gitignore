@@ -2,6 +2,10 @@ node_modules/
 dist/
 evidence/
 .next/
+.nuxt/
+.output/
+.svelte-kit/
+.react-router/
 *.tgz
 .DS_Store
 next-env.d.ts

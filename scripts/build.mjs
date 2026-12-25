@@ -64,6 +64,23 @@ const results = await Promise.all([
     mainFields: ["module", "main"],
     footer: { js: "module.exports = module.exports.default" },
   }),
+  build({
+    ...node,
+    entryPoints: ["src/nuxt/index.ts"],
+    outfile: "dist/nuxt.cjs",
+    footer: { js: "module.exports = module.exports.default" },
+    plugins: [
+      {
+        name: "the plugin for Vite is a file next to it",
+        setup(builder) {
+          builder.onResolve({ filter: /^\.\.\/vite$/ }, () => ({
+            path: "./vite.cjs",
+            external: true,
+          }))
+        },
+      },
+    ],
+  }),
 ])
 
 // The licenses of bundled packages ask for their notice in every copy.
@@ -96,5 +113,9 @@ await writeFile(`${root}/dist/client.d.ts`, "export {}\n")
 await writeFile(
   `${root}/dist/vite.d.ts`,
   'export default function hotpaint(): { name: string; apply: "serve" }\n',
+)
+await writeFile(
+  `${root}/dist/nuxt.d.ts`,
+  "export default function hotpaint(options: unknown, nuxt: unknown): void\n",
 )
 await chmod(`${root}/dist/cli.cjs`, 0o755)

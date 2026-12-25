@@ -13,11 +13,13 @@ const PLUGINS: Record<string, Record<string, string>> = {
   7: { react: "plugin-react@5", vue: "plugin-vue@6", svelte: "vite-plugin-svelte@6" },
 }
 
-/** `keeps`: an edit of the component leaves its state alone. Svelte makes it anew. */
+/** `keeps`: an edit of the component leaves its state alone. Svelte and Solid make it anew. */
 const APPS = [
   { name: "react", APP: "src/App.tsx", css: "src/style.css", keeps: true },
   { name: "vue", APP: "src/App.vue", css: "src/App.vue", keeps: true },
   { name: "svelte", APP: "src/App.svelte", css: "src/App.svelte", keeps: false },
+  { name: "solid", APP: "src/App.tsx", css: "src/style.css", keeps: false },
+  { name: "preact", APP: "src/App.tsx", css: "src/style.css", keeps: true },
 ]
 
 for (const { name, APP, css, keeps } of APPS)
@@ -37,7 +39,8 @@ for (const { name, APP, css, keeps } of APPS)
       copyApp(join(REPO, `playground/vite-${name}`), dir)
       const plugin = PLUGINS[MAJOR]?.[name]
       const scope = name === "svelte" ? "@sveltejs" : "@vitejs"
-      const other = plugin ? [`vite@${MAJOR}`, `${scope}/${plugin}`] : []
+      const other = MAJOR === "8" ? [] : [`vite@${MAJOR}`]
+      if (plugin) other.push(`${scope}/${plugin}`)
       mustRun(dir, "npm", ["install", "--no-audit", "--no-fund", "-D", ...other])
       before = { config: read("vite.config.ts"), package: read("package.json") }
       const init = ["hotpaint", "init", "--from", TARBALL, "--agents", "claude"]

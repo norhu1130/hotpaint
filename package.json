@@ -1,7 +1,29 @@
 {
   "name": "hotpaint",
   "version": "0.1.0-alpha.0",
-  "description": "Watch your AI design. Shows where AI agents edit a running Next.js or Vite app.",
+  "description": "Watch your AI design. Shows where AI agents edit your running web app.",
+  "keywords": [
+    "ai",
+    "claude-code",
+    "codex",
+    "gemini-cli",
+    "opencode",
+    "cursor",
+    "agent",
+    "nextjs",
+    "nuxt",
+    "sveltekit",
+    "react-router",
+    "vite-plugin",
+    "visual-diff",
+    "devtools"
+  ],
+  "homepage": "https://github.com/norhu1130/hotpaint#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/norhu1130/hotpaint.git"
+  },
+  "bugs": "https://github.com/norhu1130/hotpaint/issues",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -18,6 +40,10 @@
     "./vite": {
       "types": "./dist/vite.d.ts",
       "default": "./dist/vite.cjs"
+    },
+    "./nuxt": {
+      "types": "./dist/nuxt.d.ts",
+      "default": "./dist/nuxt.cjs"
     },
     "./hook": "./dist/hook.cjs",
     "./opencode": "./dist/opencode.cjs",

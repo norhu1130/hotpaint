@@ -1,5 +1,5 @@
 import { centerOf } from "../runtime/css"
-import { OWN_ANIMATION, toViewport } from "../runtime/snapshot"
+import { hasPaint, OWN_ANIMATION, toViewport } from "../runtime/snapshot"
 import {
   actionOf,
   JOIN,
@@ -9,7 +9,7 @@ import {
   type TargetChange,
 } from "../runtime/types"
 import { recipeOf } from "./describe"
-import { canCopy, canCover } from "./facsimile"
+import { canCopy, canCover, measureText } from "./facsimile"
 import type { Clock } from "./timing"
 
 type Part = { element: Element; frames: Keyframe[]; add?: boolean }
@@ -353,19 +353,54 @@ function boxesFit(sized: Entry[], holds: Part[], places: Places): boolean {
         !held.has(element) ||
         sameSize(element.getBoundingClientRect(), real.width - dw, real.height - dh),
     ) &&
-    // The cue of a target is drawn for its size, so the boxes must not squeeze it.
-    [...places].every(([element, place]) =>
-      sameSize(element.getBoundingClientRect(), place.width, place.height),
-    )
+    // The cue of a target is drawn for its size, so the boxes must not squeeze it. More room
+    // to the right does not move words that begin at the left.
+    [...places].every(([element, place]) => {
+      const box = element.getBoundingClientRect()
+      const roomy =
+        box.width > place.width && !hasPaint(element) && measureText(element)?.align === "left"
+      return sameSize(box, roomy ? box.width : place.width, place.height)
+    })
   )
 }
 
-/** How far each element has to go back, and from where the cues of the targets start. */
-function wayBack(entries: Entry[], places: Places): { backs: Part[]; rides: Followers["rides"] } {
-  const placed = entries.map((entry) => ({ ...entry, now: entry.element.getBoundingClientRect() }))
+/** Its old place would be outside of a box around it that has its new size already. */
+function sticksOut(entry: Entry, boxes: Entry[]): boolean {
+  const { element, real } = entry
+  const old = { x: real.x - entry.dx, y: real.y - entry.dy }
+  const right = old.x + real.width - entry.dw
+  const bottom = old.y + real.height - entry.dh
+  return boxes.some((box) => {
+    if (box.element === element || !box.element.contains(element)) return false
+    // Compared where the box stood, because it goes back there together with its content.
+    const x = box.real.x - box.dx
+    const y = box.real.y - box.dy
+    return (
+      old.x < x - 1 ||
+      old.y < y - 1 ||
+      right > x + box.real.width + 1 ||
+      bottom > y + box.real.height + 1
+    )
+  })
+}
+
+/**
+ * How far each element has to go back, and from where the cues of the targets start.
+ * `loose` are the boxes that could not take their old size.
+ */
+function wayBack(
+  entries: Entry[],
+  places: Places,
+  loose: Entry[],
+): { backs: Part[]; rides: Followers["rides"] } {
+  const placed = entries.map((entry) => ({
+    ...entry,
+    now: entry.element.getBoundingClientRect(),
+    out: !entry.target && sticksOut(entry, loose),
+  }))
   const { own, total } = ownMoves(
-    placed.map(({ uid, ancestor, element, target, real, dx, dy, now }) => {
-      if (target?.place === "new") return { uid, ancestor, wanted: null }
+    placed.map(({ uid, ancestor, element, target, real, dx, dy, now, out }) => {
+      if (target?.place === "new" || out) return { uid, ancestor, wanted: null }
       const place = target?.place === "fixed" ? places.get(element)! : null
       const wanted = place ?? { x: real.x - dx, y: real.y - dy }
       return { uid, ancestor, wanted: { x: wanted.x - now.x, y: wanted.y - now.y } }
@@ -409,6 +444,7 @@ export function followersOf(
   try {
     const sized = entries.filter((e) => e.box && !e.target && !moved.has(e.element))
     let holds = sized.flatMap((e) => oldSize(e.element, e.dw, e.dh))
+    const sizes = new Set(holds.map((part) => part.element))
     for (const travel of travels) travel.show(false)
     // Where the targets stand in their old look, which is where their cues are drawn.
     const places = new Map(targets.map((t) => [t.element, t.element.getBoundingClientRect()]))
@@ -420,7 +456,11 @@ export function followersOf(
         holds = []
       }
     }
-    const { backs, rides } = wayBack(entries, places)
+    const { backs, rides } = wayBack(
+      entries,
+      places,
+      boxes ? [] : sized.filter((entry) => sizes.has(entry.element)),
+    )
     const parts = [...holds, ...backs]
     // The boxes were only held to measure. What is returned holds them again.
     boxes?.end()

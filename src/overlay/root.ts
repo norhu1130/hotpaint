@@ -1,5 +1,6 @@
 import { Cursor } from "./cursor"
 import { Selection } from "./selection"
+import type { Travel } from "./travel"
 
 export type Status = "Connected" | "DOM only" | "Paused" | "Reconnecting"
 
@@ -81,6 +82,8 @@ export class Stage {
   readonly cursor: Cursor
   /** Everything that has to go along when the target is moved. */
   readonly layers: HTMLElement[]
+  /** Real words that are kept out of sight while others are drawn in their place. */
+  readonly veils: Travel[] = []
 
   constructor(
     parents: { proxies: HTMLElement; selections: HTMLElement; pointers: HTMLElement },
@@ -99,6 +102,7 @@ export class Stage {
 
   remove() {
     for (const layer of this.layers) layer.remove()
+    for (const veil of this.veils) veil.end()
   }
 }
 

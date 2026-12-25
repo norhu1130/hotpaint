@@ -33,21 +33,37 @@ function nextFlags(script: string | undefined): string[] {
   return kept
 }
 
+type Starter = {
+  /** The package that brings the command, and the command where its name is another one. */
+  name: string
+  command?: string
+  args: (port: string, script: string | undefined) => string[]
+}
+
+/** The first one that an app asks for starts it. Most of them bring Vite with them. */
+const STARTERS: Starter[] = [
+  { name: "next", args: (port, script) => ["dev", ...nextFlags(script), "-p", port] },
+  { name: "nuxt", args: (port) => ["dev", "--port", port] },
+  {
+    name: "@react-router/dev",
+    command: "react-router",
+    args: (port) => ["dev", "--port", port, "--strictPort"],
+  },
+  { name: "vite", args: (port) => ["--port", port, "--strictPort"] },
+]
+
 function commandFor(root: string, start: string | undefined, port: number): Command {
   if (start) return { program: start, args: [], shell: true }
   const { dependencies, devDependencies, scripts } = readPackage(root)
   const declared = { ...dependencies, ...devDependencies }
-  const name = declared.next ? "next" : declared.vite ? "vite" : undefined
-  if (!name)
+  const starter = STARTERS.find(({ name }) => declared[name] !== undefined)
+  if (!starter)
     throw new UserError(
       "Cannot tell how this app is started. Say it with --start, as in --start 'npm run dev -- --port $PORT'.",
     )
-  const found = findPackage(root, name)
+  const found = findPackage(root, starter.name, starter.command)
   if (!found) throw new UserError("The packages of this app are not installed.")
-  const args =
-    name === "next"
-      ? ["dev", ...nextFlags(scripts?.dev), "-p", String(port)]
-      : ["--port", String(port), "--strictPort"]
+  const args = starter.args(String(port), scripts?.dev)
   return { program: process.execPath, args: [found.bin, ...args], shell: false }
 }
 
@@ -74,6 +90,7 @@ export async function serve(
     PORT: String(port),
     BROWSER: "none",
     NEXT_TELEMETRY_DISABLED: "1",
+    NUXT_TELEMETRY_DISABLED: "1",
   }
   delete env.NODE_ENV
   const child = spawn(program, args, {

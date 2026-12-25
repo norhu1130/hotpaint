@@ -132,6 +132,8 @@ export class Player {
   /** By batch: what the edit pushed aside, first as measured and then held where it stood. */
   private shifts = new Map<number, Shift[]>()
   private followers = new Map<number, Travel>()
+  /** Real words kept out of sight under the old ones, for edits that wait for their turn. */
+  private veils: Travel[] = []
   /** By batch and uid: how far a cue starts from where it is measured. */
   private rides = new Map<number, Map<string, Vector>>()
   /** Batches whose shifts have been turned into followers. */
@@ -227,7 +229,13 @@ export class Player {
    * the page needs this, because a cue may be holding elements in their old look.
    */
   suspend(): () => void {
-    const all = () => [...this.waiting.values(), ...this.moving, ...this.followers.values()]
+    const all = () => [
+      ...this.waiting.values(),
+      ...this.moving,
+      ...this.followers.values(),
+      ...this.veils,
+      ...this.running.flatMap(({ stage }) => stage.veils),
+    ]
     if (this.measuring++ === 0) for (const travel of all()) travel.show(true)
     let done = false
     return () => {
@@ -273,6 +281,8 @@ export class Player {
       travel?.show(true)
       if (travel) this.followers.set(batch, travel)
     }
+    for (const veil of this.veils) veil.end()
+    this.veils = []
     const holds = this.pending.flatMap(({ change, label, brief, batch }) => {
       const text = actionOf(change, "text")
       const target = this.resolve(change.uid)
@@ -281,8 +291,10 @@ export class Player {
       const { height } = change.before.rect
       const hold = holdText(target, text.before, text.after, height, this.oldText)
       const ride = this.rides.get(batch)?.get(change.uid)
-      if (hold && ride) hold.style.translate = `${ride.x}px ${ride.y}px`
-      return hold ?? []
+      if (!hold) return []
+      if (hold.veil) this.veils.push(hold.veil)
+      if (ride) hold.mask.style.translate = `${ride.x}px ${ride.y}px`
+      return hold.mask
     })
     this.overlay.holds.replaceChildren(...holds)
     resume()
@@ -413,7 +425,9 @@ export class Player {
 
   cancel() {
     this.pending = []
-    for (const travel of [...this.waiting.values(), ...this.followers.values()]) travel.end()
+    for (const travel of [...this.waiting.values(), ...this.followers.values(), ...this.veils])
+      travel.end()
+    this.veils = []
     this.waiting.clear()
     this.followers.clear()
     this.shifts.clear()

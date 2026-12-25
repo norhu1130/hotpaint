@@ -2,8 +2,11 @@ import { isClear } from "../runtime/css"
 import { actionOf, type TargetChange } from "../runtime/types"
 import {
   blockCover,
+  isOnTop,
+  isPaintedText,
   measureText,
   maskFor,
+  paintText,
   surfaceOf,
   textLine,
   type TEXT_STYLES,
@@ -11,7 +14,7 @@ import {
 } from "./facsimile"
 import type { Stage } from "./root"
 import { EASE_BOTH, SLOW_ACT, SLOW_REACH, type Clock } from "./timing"
-import type { Travel } from "./travel"
+import { Travel } from "./travel"
 
 /** Splitting these would break shaping or visual order. */
 const JOINED_SCRIPT =
@@ -54,6 +57,16 @@ export function cover(
   const metrics = measureText(target)
   const surface = metrics && surfaceOf(target, true)
   if (!metrics || !surface) return null
+  return coverLine(target, text, metrics, surface, old)
+}
+
+function coverLine(
+  target: Element,
+  text: string,
+  metrics: TextMetrics,
+  surface: string | null,
+  old: Partial<Record<(typeof TEXT_STYLES)[number], string>> = {},
+) {
   const { content } = metrics
   const origin = { x: content.x - 1, y: content.y - 1 }
   const mask = maskFor({ ...origin, width: content.width + 2, height: content.height + 2 }, surface)
@@ -72,16 +85,79 @@ type OldText = (node: Text) => string | undefined
 const canSplit = (units: string[] | null): units is string[] =>
   units !== null && units.length <= MAX_GRAPHEMES
 
-/** Keeps the old text in place until this edit is played. Null when it cannot be drawn. */
-export const holdText = (
+const FOLLOWS_COLOR = [
+  "borderTopColor",
+  "borderRightColor",
+  "borderBottomColor",
+  "borderLeftColor",
+  "outlineColor",
+  "boxShadow",
+] as const
+
+/**
+ * Makes the words of the element invisible and leaves everything around them as it is. For
+ * words on a gradient, a picture or a translucent box, where no patch could hide them. Null
+ * when they cannot be hidden. Like every new travel of a cue it starts out switched off.
+ */
+function veilOf(target: Element): Travel | null {
+  if (target.childElementCount > 0 || !isOnTop(target)) return null
+  const real = getComputedStyle(target)
+  const painted = isPaintedText(real)
+  // Chromium cannot animate the fill of text alone. What is painted in the color of the text
+  // as well gets its present color, so that only the words go.
+  const frame: Keyframe = {
+    offset: 0,
+    color: "transparent",
+    textDecorationColor: "transparent",
+    textShadow: "none",
+  }
+  for (const name of FOLLOWS_COLOR) frame[name] = real[name]
+  if (painted) Object.assign(frame, { backgroundImage: "none", backgroundColor: "transparent" })
+  const veil = new Travel([{ element: target, frames: [frame] }])
+  // An important rule of the page wins over an animation, and so does a fill of its own.
+  const hidden =
+    isClear(real.getPropertyValue("-webkit-text-fill-color")) &&
+    !(painted && real.backgroundImage !== "none")
+  veil.show(true)
+  if (hidden) return veil
+  veil.end()
+  return null
+}
+
+type Covered = {
+  mask: HTMLElement
+  /** Hides the real words where the mask cannot. */
+  veil: Travel | null
+  /** A single line that can be typed. Without it the old words can only fade. */
+  line: ReturnType<typeof coverLine> | null
+}
+
+/** The old words over the new ones, on any background. Null when they cannot be drawn. */
+function coverText(
   target: Element,
   before: string,
   after: string,
   oldHeight: number,
-  oldOf?: OldText,
-) =>
-  (canSplit(graphemes(after)) ? cover(target, before)?.mask : null) ??
-  blockCover(target, before, oldHeight, oldOf)
+  oldOf: OldText = () => undefined,
+): Covered | null {
+  const surface = surfaceOf(target, true)
+  const veil = surface ? null : veilOf(target)
+  if (!surface && !veil) return null
+  const metrics = canSplit(graphemes(after)) ? measureText(target) : null
+  if (metrics) {
+    const line = coverLine(target, before, metrics, surface)
+    const at = metrics.content
+    if (surface || paintText(line.line, target, at)) return { mask: line.mask, veil, line }
+  }
+  const mask = metrics && !surface ? null : blockCover(target, before, oldHeight, oldOf, surface)
+  if (mask) return { mask, veil, line: null }
+  veil?.end()
+  return null
+}
+
+/** Keeps the old text in place until this edit is played. Null when it cannot be drawn. */
+export const holdText = (...args: Parameters<typeof coverText>): Omit<Covered, "line"> | null =>
+  coverText(...args)
 
 /** Select the old text, then reveal the final text in its final position. */
 export async function playText(
@@ -96,16 +172,13 @@ export async function playText(
   if (!text) return
   const { before, after } = text
   const units = graphemes(after)
-  const covered = canSplit(units) ? cover(target, before) : null
+  const covered = coverText(target, before, after, change.before.rect.height, oldOf)
+  if (covered?.veil) stage.veils.push(covered.veil)
   const box = target.getBoundingClientRect()
+  if (!covered?.line || !units) return crossfade(stage, box, change, covered, clock, travel)
 
-  if (!covered || !units) {
-    const block = blockCover(target, before, change.before.rect.height, oldOf)
-    return crossfade(stage, box, change, block, clock, travel)
-  }
-
-  const { mask, line, old, origin } = covered
-  const { content, glyphs } = covered.metrics
+  const { mask, line, old, origin } = covered.line
+  const { content, glyphs } = covered.line.metrics
   stage.proxies.append(mask)
 
   const oldBox = old.getBoundingClientRect()
@@ -148,6 +221,7 @@ export async function playText(
   caret.remove()
   await clock.wait(100)
   mask.remove()
+  covered.veil?.end()
   await stage.selection.fade(clock, 100)
 }
 
@@ -159,10 +233,11 @@ async function crossfade(
   stage: Stage,
   box: DOMRect,
   change: TargetChange,
-  block: HTMLElement | null,
+  covered: Covered | null,
   clock: Clock,
   travel?: Travel,
 ) {
+  const block = covered?.mask
   if (block) stage.proxies.append(block)
   // With the old words in place, the outline starts around them and follows the new ones.
   const { width, height } = change.before.rect
@@ -174,10 +249,12 @@ async function crossfade(
   await Promise.all([
     stage.selection.moveTo(from, box, SLOW_ACT, clock, EASE_BOTH),
     travel?.run(clock, SLOW_ACT, EASE_BOTH),
+    covered?.veil?.run(clock, SLOW_ACT, EASE_BOTH),
     block
       ? clock.animate(block, [{ opacity: 1 }, { opacity: 0 }], SLOW_ACT, EASE_BOTH)
       : clock.wait(SLOW_ACT),
   ])
   block?.remove()
+  covered?.veil?.end()
   await stage.selection.fade(clock)
 }

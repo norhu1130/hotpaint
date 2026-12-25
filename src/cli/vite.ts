@@ -11,7 +11,7 @@ export const viteConfigs = (root: string) => FILES.filter((file) => existsSync(j
 const IMPORT = /^import hotpaint from (["'])hotpaint\/vite\1;?\r?\n/m
 const CALL = /\bhotpaint\(\),?\s*/
 
-export const hasVitePlugin = (text: string) => /hotpaint/.test(text)
+const hasVitePlugin = (text: string) => /hotpaint/.test(text)
 /** Both parts are there, as `init` or a person wrote them. */
 export const isViteReady = (text: string) => IMPORT.test(text) && CALL.test(text)
 
@@ -31,13 +31,21 @@ function skip(text: string, index: number): number {
   return text.length
 }
 
-/** Just behind the bracket of the list of plugins of the exported object, or null. */
-function pluginList(text: string): number | null {
-  const exported = [...text.matchAll(/^export default (?:defineConfig\(\s*)?\{/gm)]
-  if (exported.length !== 1) return null
-  let depth = 0
+/** The object that a config exports: the place behind its brace. Null when there is no single one. */
+export function exportedObject(text: string, helper: string): number | null {
+  const pattern = new RegExp(`^export default (?:${helper}\\(\\s*)?\\{`, "gm")
+  const [first, second] = text.matchAll(pattern)
+  return first && !second ? first.index + first[0].length : null
+}
+
+/**
+ * Just behind the bracket of a list in the object whose contents begin at `start`. Null when
+ * there is none, and `unclear` when it is written in a way that is not understood.
+ */
+export function listIn(text: string, start: number, name: string): number | "unclear" | null {
+  let depth = 1
   let found: number | null = null
-  for (let at = exported[0]!.index + exported[0]![0].length - 1; at < text.length;) {
+  for (let at = start; at < text.length;) {
     const next = skip(text, at)
     if (next !== at) {
       at = next
@@ -47,10 +55,10 @@ function pluginList(text: string): number | null {
     if ("{[(".includes(char)) depth++
     else if ("}])".includes(char) && --depth === 0) return found
     else if (depth === 1 && /[\s,{]/.test(text[at - 1]!)) {
-      const key = /^plugins\s*:\s*\[/.exec(text.slice(at))
+      const key = new RegExp(`^${name}\\b\\s*(:\\s*\\[)?`).exec(text.slice(at))
       if (key) {
         // A second list would win over the first.
-        if (found !== null) return null
+        if (found !== null || !key[1]) return "unclear"
         found = at + key[0].length
         at = found - 1
         continue
@@ -58,25 +66,29 @@ function pluginList(text: string): number | null {
     }
     at++
   }
-  return null
+  return "unclear"
+}
+
+/** Puts an entry first into a list, in the style of the file: one a line or all in one. */
+export function putFirst(text: string, list: number, entry: string): string {
+  const space = /^\s*/.exec(text.slice(list))![0]
+  const lines = space.includes("\n")
+  if (text[list + space.length] === "]") return text.slice(0, list) + entry + text.slice(list)
+  const at = lines ? list : list + space.length
+  return `${text.slice(0, at)}${lines ? space : ""}${entry},${lines ? "" : " "}${text.slice(at)}`
 }
 
 /** The config with the plugin in it, or null when that cannot be done safely. */
 export function addVitePlugin(text: string): string | null {
-  const list = pluginList(text)
+  const object = exportedObject(text, "defineConfig")
+  const list = object === null ? null : listIn(text, object, "plugins")
   const first = /^import .*$/m.exec(text)
-  if (list === null || !first || first.index > list) return null
-  const space = /^\s*/.exec(text.slice(list))![0]
-  const empty = text[list + space.length] === "]"
-  // In the style of the file: one plugin a line or all in one.
-  const call = empty
-    ? "hotpaint()"
-    : `${space.includes("\n") ? space : ""}hotpaint(),${space.includes("\n") ? "" : " "}`
-  const at = empty || space.includes("\n") ? list : list + space.length
+  if (typeof list !== "number" || !first || first.index > list) return null
   const quote = first[0].includes("'") ? "'" : '"'
   const end = `${/;\s*$/.test(first[0]) ? ";" : ""}${text.includes("\r\n") ? "\r\n" : "\n"}`
   const line = `import hotpaint from ${quote}hotpaint/vite${quote}${end}`
-  return text.slice(0, first.index) + line + text.slice(first.index, at) + call + text.slice(at)
+  const config = putFirst(text, list, "hotpaint()")
+  return config.slice(0, first.index) + line + config.slice(first.index)
 }
 
 export function removeVitePlugin(text: string): Removal {

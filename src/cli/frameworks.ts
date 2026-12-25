@@ -11,8 +11,9 @@ import {
   type Removal,
 } from "./managed"
 import type { Manifest } from "./manifest"
+import { addNuxtModule, isNuxtReady, nuxtConfigs, removeNuxtModule } from "./nuxt"
 import { findPackage, parseNextDev, readText, type PackageJson } from "./project"
-import { addVitePlugin, hasVitePlugin, isViteReady, removeVitePlugin, viteConfigs } from "./vite"
+import { addVitePlugin, isViteReady, removeVitePlugin, viteConfigs } from "./vite"
 
 export const WRAPPER = "hotpaint dev -- "
 
@@ -113,47 +114,71 @@ const next: Framework = {
   ],
 }
 
+/** What a framework needs whose config file loads Hotpaint, instead of a script and a client file. */
+function byConfig(config: {
+  name: string
+  find: (root: string) => string[]
+  isReady: (text: string) => boolean
+  /** Null when it cannot be done safely. */
+  add: (text: string) => string | null
+}): Pick<Framework, "wire" | "inspect"> {
+  const textOf = (root: string, file: string) => readText(join(root, file))!
+  return {
+    wire(root) {
+      const files = config.find(root)
+      const file = files[0]
+      if (file === undefined) return { problem: `Found no ${config.name} file that is a module.` }
+      if (files.length > 1) return { problem: `Found more than one config: ${files.join(", ")}.` }
+      const before = textOf(root, file)
+      if (config.isReady(before)) return { script: null, edits: [], client: null }
+      const after = /hotpaint/.test(before) ? null : config.add(before)
+      if (after === null) return { problem: `Cannot tell where Hotpaint goes in ${file}.` }
+      return { script: null, edits: [{ file, before, after }], client: { file, created: false } }
+    },
+    inspect(root) {
+      const file = config.find(root).find((name) => config.isReady(textOf(root, name)))
+      const text = file ? `${file} loads Hotpaint` : "The page does not load Hotpaint"
+      return [{ ok: file !== undefined, text }]
+    },
+  }
+}
+
 const VITE_MAJORS = [6, 7, 8]
+const VIEWS = ["react", "vue", "svelte", "solid-js", "preact"]
 
 const vite: Framework = {
   title: "Vite",
-  refuse(root, version, pkg) {
+  refuse(_root, version, pkg) {
     if (!VITE_MAJORS.includes(Number.parseInt(version, 10)))
       return `Found Vite ${version}; only versions ${VITE_MAJORS.join(", ")} are supported.`
-    if (!["react", "vue", "svelte"].some((name) => declares(pkg, name)))
-      return "With Vite, React, Vue and Svelte are supported so far."
-    if (!existsSync(join(root, "index.html")))
-      return "There is no index.html here; frameworks that render on a server with Vite are not supported yet."
+    if (!VIEWS.some((name) => declares(pkg, name)))
+      return "With Vite, React, Vue, Svelte, Solid and Preact are supported so far."
     return null
   },
-  wire(root) {
-    const files = viteConfigs(root)
-    if (files.length !== 1)
-      return {
-        problem:
-          files.length === 0
-            ? "Found no vite.config file that is a module."
-            : `Found more than one config: ${files.join(", ")}.`,
-      }
-    const file = files[0]!
-    const before = readText(join(root, file))!
-    if (isViteReady(before)) return { script: null, edits: [], client: null }
-    const after = hasVitePlugin(before) ? null : addVitePlugin(before)
-    if (after === null) return { problem: `Cannot tell where the plugins go in ${file}.` }
-    return { script: null, edits: [{ file, before, after }], client: { file, created: false } }
-  },
-  inspect(root) {
-    const file = viteConfigs(root).find((name) => isViteReady(readText(join(root, name))!))
-    return [
-      {
-        ok: file !== undefined,
-        text: file ? `${file} loads Hotpaint` : "The page does not load Hotpaint",
-      },
-    ]
-  },
+  ...byConfig({
+    name: "vite.config",
+    find: viteConfigs,
+    isReady: isViteReady,
+    add: addVitePlugin,
+  }),
   steps: [
     'In vite.config.ts, add `import hotpaint from "hotpaint/vite"` and put `hotpaint()` into `plugins`.',
   ],
+}
+
+const nuxt: Framework = {
+  title: "Nuxt",
+  refuse: (_root, version) =>
+    Number.parseInt(version, 10) === 4
+      ? null
+      : `Found Nuxt ${version}; only version 4 is supported.`,
+  ...byConfig({
+    name: "nuxt.config",
+    find: nuxtConfigs,
+    isReady: isNuxtReady,
+    add: addNuxtModule,
+  }),
+  steps: ['In nuxt.config.ts, put `"hotpaint/nuxt"` into `modules`.'],
 }
 
 const declares = (pkg: PackageJson, name: string) =>
@@ -169,16 +194,16 @@ export function appOf(
 ): App | { problem: string; framework: Framework; absent?: true } {
   // In a workspace the packages of other apps can be found from here too, so what this app
   // asks for decides.
-  const [name, framework] =
-    declares(pkg, "vite") && !declares(pkg, "next")
-      ? (["vite", vite] as const)
-      : (["next", next] as const)
+  const known = { next, nuxt, vite }
+  const names = ["next", "nuxt", "vite"] as const
+  const name = names.find((candidate) => declares(pkg, candidate)) ?? "next"
+  const framework = known[name]
   const version = findPackage(root, name)?.version
   if (version === undefined)
     return {
       problem: declares(pkg, name)
         ? `${framework.title} is not installed here. Run \`${installCommand}\` first.`
-        : "Found neither Next.js nor Vite here. Run this in the folder of your app, with its packages installed.",
+        : "Found neither Next.js, Nuxt nor Vite here. Run this in the folder of your app, with its packages installed.",
       framework,
       absent: true,
     }
@@ -199,12 +224,14 @@ export function stepsOf(framework: Framework, add: string): string {
 
 /** The file that loads Hotpaint into the page, whatever the framework is. */
 export const findClient = (root: string): string | undefined =>
-  [...clientFiles(root), ...viteConfigs(root)].find((file) => {
+  [...clientFiles(root), ...viteConfigs(root), ...nuxtConfigs(root)].find((file) => {
     const text = readText(join(root, file)) ?? ""
-    return isVite(file) ? hasVitePlugin(text) : hasClientBlock(text)
+    return isConfig(file) ? /hotpaint/.test(text) : hasClientBlock(text)
   })
 
-const isVite = (file: string) => basename(file).startsWith("vite.config.")
+const isConfig = (file: string) => /^(vite|nuxt)\.config\./.test(basename(file))
 
-export const cleanClient = (file: string, text: string): Removal =>
-  isVite(file) ? removeVitePlugin(text) : removeClientBlock(text)
+export function cleanClient(file: string, text: string): Removal {
+  if (!isConfig(file)) return removeClientBlock(text)
+  return basename(file).startsWith("nuxt.") ? removeNuxtModule(text) : removeVitePlugin(text)
+}

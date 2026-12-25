@@ -71,7 +71,7 @@ export function ownText(element: Element): string {
 }
 
 /** A background, border or shadow of its own. */
-function hasPaint(element: Element): boolean {
+export function hasPaint(element: Element): boolean {
   const style = getComputedStyle(element)
   return (
     style.backgroundImage !== "none" ||

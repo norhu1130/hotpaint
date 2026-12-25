@@ -62,6 +62,13 @@ export function isOpaque(color: string): boolean {
 
 const PLAIN_TRANSFORM = /^(none|matrix\(1, 0, 0, 1, [^)]+\))$/
 
+/** What is drawn on top looks like what this element draws: no translucency, filter or scaling. */
+const isPlain = (style: CSSStyleDeclaration) =>
+  style.opacity === "1" &&
+  style.filter === "none" &&
+  style.mixBlendMode === "normal" &&
+  PLAIN_TRANSFORM.test(style.transform)
+
 /**
  * The flat color behind an element, or null when it cannot be reproduced: images,
  * translucency, filters, scaling, or anything overlapping the target.
@@ -70,9 +77,7 @@ export function surfaceOf(target: Element, include: boolean): string | null {
   let color: string | null = null
   for (let node: Element | null = target; node; node = node.parentElement) {
     const style = getComputedStyle(node)
-    if (style.opacity !== "1" || style.filter !== "none" || style.mixBlendMode !== "normal")
-      return null
-    if (!PLAIN_TRANSFORM.test(style.transform)) return null
+    if (!isPlain(style)) return null
     if (color || (node === target && !include)) continue
     if (style.backgroundImage !== "none") return null
     if (isOpaque(style.backgroundColor)) color = style.backgroundColor
@@ -86,22 +91,58 @@ export function surfaceOf(target: Element, include: boolean): string | null {
   return isUnobstructed(target) ? color : null
 }
 
-function isUnobstructed(target: Element): boolean {
+/** The page at three points across the element, each from top to bottom. */
+function layersAt(target: Element): Element[][] {
   const box = target.getBoundingClientRect()
-  const points = [0.02, 0.5, 0.98].map((at) => [
-    box.left + box.width * at,
-    box.top + box.height / 2,
-  ])
-  return points.every(([x, y]) =>
+  return [0.02, 0.5, 0.98].map((at) =>
     document
-      .elementsFromPoint(x!, y!)
-      .every(
-        (element) =>
-          element.contains(target) ||
-          target.contains(element) ||
-          element.tagName === "HOTPAINT-OVERLAY",
-      ),
+      .elementsFromPoint(box.left + box.width * at, box.top + box.height / 2)
+      .filter((element) => element.tagName !== "HOTPAINT-OVERLAY"),
   )
+}
+
+const isRelated = (element: Element, target: Element) =>
+  element.contains(target) || target.contains(element)
+
+const isUnobstructed = (target: Element) =>
+  layersAt(target).every((layers) => layers.every((element) => isRelated(element, target)))
+
+/** Words drawn on top look the same as the element's own, whatever is painted behind them. */
+export function isOnTop(target: Element): boolean {
+  for (let node: Element | null = target; node; node = node.parentElement)
+    if (!isPlain(getComputedStyle(node))) return false
+  return layersAt(target).every(([top]) => !top || isRelated(top, target))
+}
+
+/** The background of the element shows only through its letters, such as a gradient. */
+export const isPaintedText = (style: CSSStyleDeclaration) =>
+  style.getPropertyValue("-webkit-background-clip") === "text"
+
+/**
+ * Gives a copy of the words the same paint as the original: a fill of its own, or the
+ * background behind the letters, which has to keep the size and place it has on the element.
+ * `at` is where the copy stands. False for a background that is sized or placed by itself.
+ */
+export function paintText(copy: HTMLElement, element: Element, at: { x: number; y: number }) {
+  const style = getComputedStyle(element)
+  copy.style.setProperty(
+    "-webkit-text-fill-color",
+    style.getPropertyValue("-webkit-text-fill-color"),
+  )
+  if (!isPaintedText(style)) return true
+  if (style.backgroundSize !== "auto" || !/^0% 0%$/.test(style.backgroundPosition)) return false
+  const box = element.getBoundingClientRect()
+  const side = (name: string) => Number.parseFloat(style.getPropertyValue(name)) || 0
+  const left = side("border-left-width")
+  const top = side("border-top-width")
+  const width = box.width - left - side("border-right-width")
+  const height = box.height - top - side("border-bottom-width")
+  copy.style.backgroundColor = style.backgroundColor
+  copy.style.backgroundImage = style.backgroundImage
+  copy.style.backgroundSize = `${width}px ${height}px`
+  copy.style.backgroundPosition = `${box.x + left - at.x}px ${box.y + top - at.y}px`
+  copy.style.setProperty("-webkit-background-clip", "text")
+  return true
 }
 
 export type TextMetrics = {
@@ -200,10 +241,11 @@ export function boxFacsimile(element: Element, text: string): HTMLElement | null
   return proxy
 }
 
-export function maskFor(rect: Rect, color: string): HTMLElement {
+/** Without a color it hides nothing, and the element has to do that itself. */
+export function maskFor(rect: Rect, color: string | null): HTMLElement {
   const mask = document.createElement("div")
   mask.className = "mask"
-  mask.style.background = color
+  if (color) mask.style.background = color
   place(mask, rect)
   return mask
 }
@@ -304,21 +346,23 @@ function oldContent(
 }
 
 /**
- * Old text of several lines, over a patch that hides the new text. Null when the old words
- * cannot be put together again, or on a surface that cannot be painted over.
+ * Old text of several lines, over a patch of the given color that hides the new text. Null
+ * when the old words cannot be put together again. Without a color the new text has to be
+ * hidden by itself, which only works for an element without others in it.
  */
 export function blockCover(
   element: Element,
   text: string,
   oldHeight: number,
-  oldOf: (node: Text) => string | undefined = () => undefined,
+  oldOf: (node: Text) => string | undefined,
+  surface: string | null,
 ): HTMLElement | null {
   if (!element.textContent?.trim()) return null
+  if (!surface && element.childElementCount > 0) return null
   const content = element.childElementCount > 0 ? oldContent(element, oldOf) : [text]
   if (!content) return null
-  const surface = surfaceOf(element, true)
   const computed = getComputedStyle(element)
-  if (!surface || computed.writingMode !== "horizontal-tb") return null
+  if (computed.writingMode !== "horizontal-tb") return null
   const box = element.getBoundingClientRect()
   const side = (name: string) => Number.parseFloat(computed.getPropertyValue(name)) || 0
   const left = side("border-left-width") + side("padding-left")
@@ -336,6 +380,7 @@ export function blockCover(
   for (const name of TEXT_STYLES) block.style[name] = computed[name]
   for (const name of BLOCK_STYLES) block.style[name] = computed[name]
   block.style.width = `${width}px`
+  if (!surface && !paintText(block, element, { x: box.x + left, y: box.y + top })) return null
   block.append(...content)
   mask.append(block)
   return mask

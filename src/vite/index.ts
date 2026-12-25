@@ -20,6 +20,11 @@ type DevServer = {
 
 const CLIENT = "@hotpaint/client.js"
 
+/** The script of Vite in every page of a dev server, whoever wrote the HTML of that page. */
+const VITE_CLIENT = /vite\/dist\/client\/client\.mjs$/
+/** Next to the script of Vite, on the same address and below the same base. */
+const LOAD = `\nimport(/* @vite-ignore */ new URL("../${CLIENT}", import.meta.url).href)\n`
+
 /**
  * One bridge for each project. When its config changes, Vite makes the new server before it
  * closes the old one, and both use the same bridge for that moment.
@@ -65,14 +70,16 @@ export default function hotpaint() {
   /** Set while the dev server runs with a bridge. */
   let active: Bridge | null = null
   let base = "/"
+  /** Inside of another server there is no server of its own whose end could be waited for. */
+  let stop: (() => Promise<void>) | null = null
   return {
     name: "hotpaint",
     apply: "serve" as const,
 
     async configureServer(server: DevServer) {
       const { config, httpServer } = server
-      // Vitest starts a server with the same config, and a server inside another has no port.
-      if (!httpServer || process.env.VITEST) return
+      // Vitest starts a server with the same config.
+      if (process.env.VITEST) return
       const root = appFolder(config.root)
       const { bridge: opening, release } = acquire(root)
       let bridge: Bridge | null
@@ -84,22 +91,28 @@ export default function hotpaint() {
         return
       }
       if (!bridge) return release()
-      const meet = () => {
-        const address = httpServer.address()
-        if (address && typeof address === "object") bridge.setAppPort(address.port)
-      }
-      if (httpServer.listening) meet()
-      httpServer.on("listening", meet)
-      httpServer.on("close", () => void release())
+      if (httpServer) {
+        const meet = () => {
+          const address = httpServer.address()
+          if (address && typeof address === "object") bridge.setAppPort(address.port)
+        }
+        if (httpServer.listening) meet()
+        httpServer.on("listening", meet)
+        httpServer.on("close", () => void release())
+      } else stop = release
 
       base = config.base.startsWith("/") ? config.base : "/"
       const client = clientFor(bridge)
-      server.middlewares.use(posix.join(base, CLIENT), (_request, response) => {
+      server.middlewares.use(posix.join(base, CLIENT), (request, response) => {
+        // Inside of another server Vite has no port of its own.
+        if (!httpServer && request.socket.localPort) bridge.setAppPort(request.socket.localPort)
         response.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" })
         response.end(client)
       })
       active = bridge
     },
+
+    closeBundle: () => stop?.(),
 
     /**
      * Vite is about to update the page and waits for this. The page has to hear of the edit
@@ -114,6 +127,12 @@ export default function hotpaint() {
         return
       }
       active.check(file)
+    },
+
+    /** For pages that are rendered on a server, which `transformIndexHtml` never sees. */
+    transform(code: string, id: string) {
+      if (!active || !VITE_CLIENT.test(id)) return null
+      return { code: code + LOAD, map: null }
     },
 
     transformIndexHtml() {

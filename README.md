@@ -8,7 +8,7 @@
 
 <p align="center">
   Your agent says it's done. But what changed on the page?<br />
-  Hotpaint puts your agent's cursor into your running Next.js or Vite app.
+  Hotpaint puts your agent's cursor into your running web app.
 </p>
 
 <p align="center">
@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="In a ferry booking page, a cursor labeled Claude rewrites the heading, moves the button, changes its color and spaces out the timetable" width="100%" />
+  <img src="docs/assets/demo-saas.gif" alt="On the landing page of a made-up product, a cursor labeled Claude rewrites the heading, changes the button, drags a panel aside, colors a bar and adds a suggestion" width="100%" />
 </p>
 
 <p align="center">
@@ -33,7 +33,7 @@
 
 ## Quick start
 
-In your Next.js app, or your React, Vue or Svelte app with Vite:
+In the folder of your app:
 
 ```sh
 npx hotpaint init
@@ -41,6 +41,8 @@ npm run dev
 ```
 
 Then ask your agent to change a heading, and watch the page.
+
+Works with **Next.js**, **Nuxt**, **SvelteKit**, **React Router**, and **React, Vue, Svelte, Solid and Preact** with Vite.
 
 `init` shows every change before it makes one. `npm exec -- hotpaint remove` takes them out again. [What `init` does](docs/INSTALL.md)
 
@@ -81,7 +83,7 @@ Everything stays on your machine. There is no telemetry, and production builds c
 
 ## Good to know
 
-- Hotpaint needs Next.js 15.3 to 16, or Vite 6 to 8 with React, Vue or Svelte. It is tested on macOS, not yet on Windows or Linux.
+- Hotpaint needs Next.js 15.3 to 16, Nuxt 4, or Vite 6 to 8. It is tested on macOS, not yet on Windows or Linux.
 - It tells whose edit it is by time. If you save a file while your agent is working, your change can carry the agent's name.
 - It stays off in browsers that a program controls, so an agent that checks its work on a screenshot sees the finished page.
 - It animates what is in view. When it cannot tell what changed, you get a plain outline or nothing.

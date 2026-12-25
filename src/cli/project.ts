@@ -48,7 +48,11 @@ export function readPackage(root: string): PackageJson {
 }
 
 /** A package as the app itself finds it, never a global or downloaded one. */
-export function findPackage(root: string, name: string): { version: string; bin: string } | null {
+export function findPackage(
+  root: string,
+  name: string,
+  command = name,
+): { version: string; bin: string } | null {
   try {
     const require = createRequire(join(root, "package.json"))
     const manifest = require.resolve(`${name}/package.json`)
@@ -56,7 +60,7 @@ export function findPackage(root: string, name: string): { version: string; bin:
       version: string
       bin: Record<string, string>
     }
-    return { version, bin: join(dirname(manifest), bin[name]!) }
+    return { version, bin: join(dirname(manifest), bin[command]!) }
   } catch {
     return null
   }

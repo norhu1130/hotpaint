@@ -177,7 +177,7 @@ export class App {
 
   async open(path = "/") {
     await this.page.addInitScript(record)
-    await this.page.goto(this.server.url + path)
+    await this.page.goto(new URL(path, this.server.url).href)
     await expect(this.chip).toHaveText("Hotpaint · Connected")
     await this.baseline()
   }
@@ -417,6 +417,7 @@ export const test = base.extend<{ app: App }, { consumer: { dir: string; server:
         "/recipes",
         "/restless",
         "/live",
+        "/paint",
         "/many",
       ])
         await fetch(server.url + path)

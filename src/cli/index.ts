@@ -14,7 +14,7 @@ declare const __HOTPAINT_VERSION__: string
 const HELP = `Hotpaint ${__HOTPAINT_VERSION__}
 
   hotpaint init [--yes] [--dry-run] [--agents <list>] [--from <package>]
-                                        Set up the app in this folder, Next.js or Vite. Asks which
+                                        Set up the app in this folder. Asks which
                                         agents you use and shows every change first
   hotpaint dev -- next dev [options]    Start Next.js with the events of your agents.
                                         An app with Vite is started as usual
@@ -39,7 +39,7 @@ const HELP = `Hotpaint ${__HOTPAINT_VERSION__}
   --size     Size of the window. Defaults to 1280x800.
   --out      Folder of the report. Defaults to hotpaint-review.
   --install  Command that installs the packages of the old version.
-  --start    Command that starts the app on the port in $PORT. Next.js and Vite need none.
+  --start    Command that starts the app on the port in $PORT. Next.js, Nuxt and Vite need none.
   --browser  Path of Chrome.`
 
 async function main(argv: string[]): Promise<number> {

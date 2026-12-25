@@ -1,0 +1,11 @@
+main {
+  max-width: 640px;
+  margin: 60px auto;
+  font-family: sans-serif;
+}
+
+.card {
+  width: 240px;
+  padding: 12px;
+  background: #eeeeee;
+}

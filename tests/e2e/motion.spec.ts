@@ -75,6 +75,19 @@ for (const [name, [path, file], from, to] of [
         .replace('<p key="first">', '<p key="first" style={{ color: "#dc2626" }}>')
         .replace("{/* panel slot */}", '<p key="new">New in the panel</p>'),
   ],
+  ["E73-gradient", ["/paint", "app/paint/page.tsx"], "Words on a gradient", "Typed on a gradient"],
+  [
+    "E73-letters",
+    ["/paint", "app/paint/page.tsx"],
+    "Letters made of color",
+    "Letters full of color",
+  ],
+  [
+    "E77-shrinking",
+    ["/paint", "app/paint/page.tsx"],
+    "Another long line that makes this panel wide",
+    "Short line",
+  ],
   [
     "E32-page",
     ["/recipes", "app/layout.tsx"],

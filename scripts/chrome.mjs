@@ -15,6 +15,7 @@ for (let shard = 1; shard <= SHARDS; shard++) {
     "live",
     "missed",
     "agents",
+    "paint.spec",
     "--project=chromium",
     `--shard=${shard}/${SHARDS}`,
   ]
