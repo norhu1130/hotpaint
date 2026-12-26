@@ -112,7 +112,9 @@ export function explainLayout(tree: Tree, structural: boolean): Layout {
   )
   const reflows = reflowsOf(movers)
   const rearranged = new Set([...reflows.values()].flat())
-  const moved = movers.filter((change) => !rearranged.has(change) && isIsolated(change, movers))
+  const moved = movers.filter(
+    (change) => !rearranged.has(change) && isIsolated(change, movers, tree),
+  )
   return { resized: new Set(resized), moved: new Set(moved), reflows }
 }
 
@@ -165,16 +167,46 @@ function isPushed(change: Raw, tree: Tree, causes: Raw[], structural: boolean): 
   return causes.some(
     (cause) =>
       (cause === change || !tree.isInside(change, cause)) &&
-      ((vertical && Math.abs(cause.dh) >= 1) || (horizontal && Math.abs(cause.dw) >= 1)),
+      ((vertical && Math.abs(cause.dh) >= 1) ||
+        (horizontal && Math.abs(cause.dw) >= 1 && reachesAcross(cause, change, tree))),
   )
 }
 
-/** One shared move across many elements is layout, not a set of individual moves. */
-function isIsolated(change: Raw, movers: Raw[]): boolean {
+/**
+ * Whether a new width gets as far as the other element. It pushes sideways only where the
+ * two branches meet, and a box on the way that kept its width stops it.
+ */
+function reachesAcross(cause: Raw, change: Raw, tree: Tree): boolean {
+  if (cause === change) return true
+  const around = new Set([change, ...tree.ancestors(change)])
+  let branch = cause
+  for (const parent of tree.ancestors(cause)) {
+    if (around.has(parent)) break
+    branch = parent
+  }
+  return Math.abs(branch.dw) >= 1
+}
+
+/**
+ * One shared move across many elements is layout, not a set of individual moves. Unless each
+ * of them left a neighbor behind, as with a new gap in every card of a row.
+ */
+function isIsolated(change: Raw, movers: Raw[], tree: Tree): boolean {
   const together = movers.filter((other) => sameMove(other, change))
-  return (
+  const { parentKey } = change.after
+  if (
     together.length <= MAX_TOGETHER &&
-    together.every((other) => other.after.parentKey === change.after.parentKey)
+    together.every((other) => other.after.parentKey === parentKey)
+  )
+    return true
+  return together.every((other) =>
+    tree.all.some(
+      (sibling) =>
+        sibling !== other &&
+        sibling.after.parentKey === other.after.parentKey &&
+        sibling.dx === 0 &&
+        sibling.dy === 0,
+    ),
   )
 }
 

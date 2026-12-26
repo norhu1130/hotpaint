@@ -628,6 +628,9 @@ export class Observer {
         this.options.log(`${changes.length} places changed without a file change: ignored`)
       return false
     })
+    // What was over well before the first of them, such as the page loading, is not theirs.
+    const since = Math.min(...edits.map((edit) => edit.receivedAt)) - LATE_WINDOW
+    if (edits.length > 0) this.ring = this.ring.filter(({ at }) => at >= since)
     // The notice of a file change is on its way, or its owner is.
     const undecided = edits.length === 0 || edits.some((edit) => edit.owner === null)
     for (const revision of this.ring) {
@@ -686,7 +689,8 @@ export class Observer {
       `shown: ${choice.changes.length} of ${choice.total} places, ${choice.level}` +
         `${label ? "" : ", unnamed"}${brief ? ", still" : ""}`,
     )
-    const group = { changes: choice.changes, label, authors, brief, shifts }
+    const crowd = choice.all.slice(choice.changes.length)
+    const group = { changes: choice.changes, label, authors, brief, shifts, crowd }
     this.latest = { at: now, group }
     this.player.play(group)
   }

@@ -1,20 +1,22 @@
 import { isClear } from "../runtime/css"
-import { actionOf, type TargetChange } from "../runtime/types"
+import { actionOf, type TargetChange, type VisualAction } from "../runtime/types"
 import {
   blockCover,
   isOnTop,
   isPaintedText,
+  measureLabel,
   measureText,
   maskFor,
   paintText,
   surfaceOf,
   textLine,
-  type TEXT_STYLES,
+  wear,
+  type OldStyles,
   type TextMetrics,
 } from "./facsimile"
 import type { Stage } from "./root"
 import { EASE_BOTH, SLOW_ACT, SLOW_REACH, type Clock } from "./timing"
-import { Travel } from "./travel"
+import { repaint, Travel } from "./travel"
 
 /** Splitting these would break shaping or visual order. */
 const JOINED_SCRIPT =
@@ -49,11 +51,7 @@ function canSpill(target: Element, text: string, { content, align }: TextMetrics
   })
 }
 
-export function cover(
-  target: Element,
-  text: string,
-  old: Partial<Record<(typeof TEXT_STYLES)[number], string>> = {},
-) {
+export function cover(target: Element, text: string, old: OldStyles = {}) {
   const metrics = measureText(target)
   const surface = metrics && surfaceOf(target, true)
   if (!metrics || !surface) return null
@@ -65,7 +63,7 @@ function coverLine(
   text: string,
   metrics: TextMetrics,
   surface: string | null,
-  old: Partial<Record<(typeof TEXT_STYLES)[number], string>> = {},
+  old: OldStyles = {},
 ) {
   const { content } = metrics
   const origin = { x: content.x - 1, y: content.y - 1 }
@@ -130,26 +128,56 @@ type Covered = {
   veil: Travel | null
   /** A single line that can be typed. Without it the old words can only fade. */
   line: ReturnType<typeof coverLine> | null
+  /** The new styles of that line, which begins in the old ones. */
+  fresh?: OldStyles
 }
+
+/** Styles of the words themselves that can change together with them. */
+const OF_WORDS = [
+  "color",
+  "fontWeight",
+  "fontSize",
+  "fontFamily",
+  "fontStyle",
+  "letterSpacing",
+  "wordSpacing",
+  "textTransform",
+  "textDecorationLine",
+  "textDecorationStyle",
+  "textShadow",
+] as const
+
+const oldStyles = ({ actions }: TargetChange): OldStyles =>
+  Object.fromEntries(
+    actions.flatMap((action) =>
+      action.kind === "style" && OF_WORDS.some((name) => name === action.property)
+        ? [[action.property, action.from]]
+        : [],
+    ),
+  )
 
 /** The old words over the new ones, on any background. Null when they cannot be drawn. */
 function coverText(
   target: Element,
-  before: string,
-  after: string,
-  oldHeight: number,
+  change: TargetChange,
+  { before, after }: Extract<VisualAction, { kind: "text" }>,
   oldOf: OldText = () => undefined,
 ): Covered | null {
-  const surface = surfaceOf(target, true)
-  const veil = surface ? null : veilOf(target)
+  const kept = repaint(change, target)
+  const bare = kept && !kept.patch ? veilOf(target) : null
+  const surface = bare ? null : (kept?.patch ?? surfaceOf(target, true))
+  const veil = bare ?? (surface ? null : veilOf(target))
+  const old = oldStyles(change)
   if (!surface && !veil) return null
-  const metrics = canSplit(graphemes(after)) ? measureText(target) : null
+  const metrics = canSplit(graphemes(after)) ? measureLabel(target) : null
   if (metrics) {
     const line = coverLine(target, before, metrics, surface)
     const at = metrics.content
-    if (surface || paintText(line.line, target, at)) return { mask: line.mask, veil, line }
+    if (surface || paintText(line.line, target, at))
+      return { mask: line.mask, veil, line, fresh: wear(line.line, old) }
   }
-  const mask = metrics && !surface ? null : blockCover(target, before, oldHeight, oldOf, surface)
+  const { height } = change.before.rect
+  const mask = metrics && !surface ? null : blockCover(target, before, height, oldOf, surface, old)
   if (mask) return { mask, veil, line: null }
   veil?.end()
   return null
@@ -170,9 +198,9 @@ export async function playText(
 ) {
   const text = actionOf(change, "text")
   if (!text) return
-  const { before, after } = text
+  const { after } = text
   const units = graphemes(after)
-  const covered = coverText(target, before, after, change.before.rect.height, oldOf)
+  const covered = coverText(target, change, text, oldOf)
   if (covered?.veil) stage.veils.push(covered.veil)
   const box = target.getBoundingClientRect()
   if (!covered?.line || !units) return crossfade(stage, box, change, covered, clock, travel)
@@ -199,6 +227,7 @@ export async function playText(
   caret.className = "caret"
   caret.style.height = `${glyphs.height}px`
   caret.style.top = "1px"
+  wear(line, covered.fresh ?? {})
   line.replaceChildren(shown, rest)
   mask.append(caret)
 

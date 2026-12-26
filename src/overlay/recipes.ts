@@ -133,8 +133,8 @@ export async function playPage(stage: Stage, clock: Clock, travel?: Travel) {
   await clock.animate(edge, [{ opacity: 1 }, { opacity: 0 }], FADE, "ease-out")
 }
 
-/** Shows where a change is without pretending to know the old look. */
-export async function playSweep(stage: Stage, target: Element, clock: Clock) {
+/** A line crosses the element. If its old look is known, that gives way meanwhile. */
+export async function playSweep(stage: Stage, target: Element, clock: Clock, travel?: Travel) {
   const box = target.getBoundingClientRect()
   const y = box.top + box.height / 2
   await stage.cursor.moveTo(box.left, y, REACH, clock)
@@ -151,6 +151,7 @@ export async function playSweep(stage: Stage, target: Element, clock: Clock) {
     ),
     clock.animate(trail, [{ width: "0px" }, { width: `${box.width}px` }], ACT, EASE_BOTH),
     stage.cursor.moveTo(box.right, y, ACT, clock, EASE_BOTH),
+    travel?.run(clock, ACT, EASE_BOTH),
   ])
   scan.remove()
   trail.remove()

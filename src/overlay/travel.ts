@@ -1,21 +1,27 @@
-import { centerOf } from "../runtime/css"
-import { hasPaint, OWN_ANIMATION, toViewport } from "../runtime/snapshot"
+import { centerOf, isClear } from "../runtime/css"
+import { endTransitions, hasPaint, OWN_ANIMATION, toViewport } from "../runtime/snapshot"
 import {
   actionOf,
   JOIN,
   OPAQUE_NAMES,
+  SWEEP_PROPERTIES,
+  type StyleName,
   type Rect,
   type Shift,
   type TargetChange,
 } from "../runtime/types"
 import { recipeOf } from "./describe"
-import { canCopy, canCover, measureText } from "./facsimile"
+import { canCopy, canCover, isOnTop, isOpaque, measureText, surfaceOf } from "./facsimile"
 import type { Clock } from "./timing"
 
 type Part = { element: Element; frames: Keyframe[]; add?: boolean }
 type Resolve = (uid: string) => Element | undefined
 
 const PX = /^(-?[\d.e+-]+)px(?: (-?[\d.e+-]+)px)?$/
+
+/** The name of a property in a keyframe. */
+const camel = (name: string) =>
+  name.replace(/^-/, "").replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase())
 
 /** A computed `translate` moved by a distance. Values that cannot be added to stay as they are. */
 function shifted(translate: string, dx: number, dy: number): string {
@@ -30,12 +36,18 @@ function shifted(translate: string, dx: number, dy: number): string {
  * The old look of an element as the keyframe to start from. The way to the new look is left
  * to the browser. Without its offset a single keyframe would be the one to end on.
  */
-function oldLook(change: TargetChange): Keyframe {
+function oldLook(change: TargetChange, only?: Set<StyleName>): Keyframe {
   const frame: Record<string, string> = {}
   const opaque: readonly string[] = OPAQUE_NAMES
   for (const action of change.actions) {
     if (action.kind !== "style" || action.from === "") continue
-    if (action.property === "transform") {
+    if (only && !only.has(action.property)) continue
+    if (action.property === "sweep") {
+      const [from, to] = [action.from.split(JOIN), action.to.split(JOIN)]
+      SWEEP_PROPERTIES.forEach((name, i) => {
+        if (from[i] !== to[i]) frame[camel(name)] = from[i] ?? ""
+      })
+    } else if (action.property === "transform") {
       const [translate = "", rotate = "", scale = "", transform = ""] = action.from.split(JOIN)
       // What the layout did to the element is undone outside its own transform.
       const from = centerOf(change.before.rect)
@@ -59,8 +71,8 @@ const back = (element: Element, dx: number, dy: number): Part => ({
   add: true,
 })
 
-const look = (element: Element, change: TargetChange): Part[] => {
-  const frame = oldLook(change)
+const look = (element: Element, change: TargetChange, only?: Set<StyleName>): Part[] => {
+  const frame = oldLook(change, only)
   return Object.keys(frame).length > 0 ? [{ element, frames: [frame] }] : []
 }
 
@@ -79,6 +91,66 @@ function oldSize(element: Element, dw: number, dh: number): Part[] {
     to[side] = now
   }
   return Object.keys(from).length > 0 ? [{ element, frames: [from, to] }] : []
+}
+
+/** What is painted around the words of an element. */
+const PAINT = new Set<StyleName>([
+  "backgroundColor",
+  "borderColor",
+  "borderRadius",
+  "boxShadow",
+  "outline",
+  "sweep",
+])
+
+/**
+ * The words of the element changed together with what is around them, which then keeps its old
+ * look until the words are written. The words are hidden by themselves where that is possible.
+ * With an icon next to them they need a patch, in the color that the element had. Null when
+ * there is nothing to keep or no way to do it.
+ */
+export function repaint(change: TargetChange, element: Element): { patch: string | null } | null {
+  const has = (test: (name: StyleName) => boolean) =>
+    change.actions.some((action) => action.kind === "style" && test(action.property))
+  if (!has((name) => PAINT.has(name))) return null
+  if (element.childElementCount === 0) return isOnTop(element) ? { patch: null } : null
+  if (has((name) => name === "sweep")) return null
+  const own = change.before.styles.backgroundColor
+  if (isOpaque(own)) return isOnTop(element) ? { patch: own } : null
+  const patch = isClear(own) ? surfaceOf(element, false) : null
+  return patch ? { patch } : null
+}
+
+/**
+ * The elements that an edit painted anew beyond the number that gets a cue. They take their new
+ * look together with the ones that do.
+ */
+export function crowdOf(changes: TargetChange[], resolve: Resolve): Travel | null {
+  const parts = changes.flatMap((change) => {
+    const element = resolve(change.uid)
+    const painted = ["restyle", "morph", "sweep"].includes(recipeOf(change)) && keepsSize(change)
+    return element && painted ? look(element, change) : []
+  })
+  return parts.length > 0 ? new Travel(parts) : null
+}
+
+/** Without its own size changed, so that a copy of the element fits over it. */
+const keepsSize = ({ before, after, actions }: TargetChange) =>
+  Math.abs(before.rect.width - after.rect.width) < 1 &&
+  Math.abs(before.rect.height - after.rect.height) < 1 &&
+  !actions.some((action) => action.kind === "style" && action.property === "fontSize")
+
+/** Whether the cue of this change moves or paints a copy, and leaves the element alone. */
+function showsCopy(change: TargetChange, resolve: Resolve): boolean {
+  const element = resolve(change.uid)
+  if (!element) return false
+  const recipe = recipeOf(change)
+  // A copy is drawn in plain colors.
+  if (change.actions.some((action) => action.kind === "style" && action.property === "sweep"))
+    return false
+  if (recipe === "move") return canCopy(element)
+  if (recipe === "restyle") return canCover(element)
+  return recipe === "morph" && keepsSize(change) && canCopy(element)
 }
 
 function partsOf(change: TargetChange, resolve: Resolve): Part[] {
@@ -100,25 +172,18 @@ function partsOf(change: TargetChange, resolve: Resolve): Part[] {
   if (recipe === "text") {
     // New text that takes more lines is uncovered as the things below it make room.
     const taller = after.rect.height - before.rect.height
-    if (taller <= 1) return []
     const hidden = [{ clipPath: `inset(0 0 ${taller}px 0)` }, { clipPath: "inset(0 0 0 0)" }]
-    return [{ element, frames: hidden }]
+    return [
+      ...(repaint(change, element) ? look(element, change, PAINT) : []),
+      ...(taller > 1 ? [{ element, frames: hidden }] : []),
+    ]
   }
   if (recipe === "move") {
-    // A copy travels instead, wherever one can be drawn.
-    if (canCopy(element)) return []
     const from = centerOf(before.rect)
     const to = centerOf(after.rect)
     return [back(element, from.x - to.x, from.y - to.y), ...look(element, change)]
   }
-  if (recipe === "restyle") return canCover(element) ? [] : look(element, change)
-  if (recipe === "morph") {
-    const resized =
-      Math.abs(before.rect.width - after.rect.width) >= 1 ||
-      Math.abs(before.rect.height - after.rect.height) >= 1 ||
-      change.actions.some((action) => action.kind === "style" && action.property === "fontSize")
-    return !resized && canCopy(element) ? [] : look(element, change)
-  }
+  if (recipe === "restyle" || recipe === "morph" || recipe === "sweep") return look(element, change)
   if (recipe === "resize")
     return oldSize(
       element,
@@ -136,7 +201,11 @@ export class Travel {
   private animations: Animation[] = []
   private real = false
 
-  constructor(private parts: Part[]) {
+  /** `untilCue`: only for the time before the cue, which then shows a copy. */
+  constructor(
+    private parts: Part[],
+    readonly untilCue = false,
+  ) {
     try {
       for (const { element, frames, add } of parts) {
         const animation = element.animate(frames, {
@@ -163,6 +232,7 @@ export class Travel {
   /** The page as it really is, for measuring, or the old look again. */
   show(real: boolean) {
     this.real = real
+    if (!real) for (const element of this.elements) endTransitions(element)
     this.animations.forEach((animation, i) => {
       const effect = animation.effect
       if (effect instanceof KeyframeEffect) effect.setKeyframes(real ? [] : this.parts[i]!.frames)
@@ -201,15 +271,15 @@ export class Travel {
 }
 
 /**
- * Null when the old look of this change cannot be put back on the element, or need not be,
- * because a copy shows it. Call it while the page is shown as it really is.
+ * Null when the old look of this change cannot be put back on the element. Call it while the
+ * page is shown as it really is.
  */
 export function travelOf(change: TargetChange, resolve: Resolve): Travel | null {
   let travel: Travel | null = null
   try {
     const parts = partsOf(change, resolve)
     if (parts.length === 0) return null
-    travel = new Travel(parts)
+    travel = new Travel(parts, showsCopy(change, resolve))
     if (recipeOf(change) !== "resize") return travel
     // Nothing says which value gave the element its size. If width and height do not bring
     // the old size back, the element stays as it is.

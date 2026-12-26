@@ -1,8 +1,9 @@
 import { foldChange } from "../runtime/diff"
-import { ownText, toViewport } from "../runtime/snapshot"
+import { ownText, skipTransitions, toViewport } from "../runtime/snapshot"
 import { actionOf, type Shift, type TargetChange } from "../runtime/types"
 import { normalizeText } from "../shared/protocol"
 import { noteOf, recipeOf, type Recipe } from "./describe"
+import { ghostOf } from "./facsimile"
 import { MOVE_DURATION, playMove } from "./move"
 import {
   playAppear,
@@ -19,6 +20,7 @@ import type { Overlay, Stage } from "./root"
 import { playStyle, STYLE_DURATION } from "./style"
 import { EASE_BOTH, Clock } from "./timing"
 import {
+  crowdOf,
   followersOf,
   joinShifts,
   placeOf,
@@ -54,6 +56,8 @@ export type Group = {
   brief: boolean
   /** Everything that stands somewhere else since these changes. */
   shifts?: Shift[]
+  /** What the same edit changed beyond the limit. It gets no pointer. */
+  crowd?: TargetChange[]
 }
 
 type Item = {
@@ -109,7 +113,7 @@ const playRecipe: Record<
     playRestyle(stage, target, change, clock, travel),
   resize: ({ stage, target, change, clock, travel }) =>
     playResize(stage, target, change, clock, travel),
-  sweep: ({ stage, target, clock }) => playSweep(stage, target, clock),
+  sweep: ({ stage, target, clock, travel }) => playSweep(stage, target, clock, travel),
   morph: ({ stage, target, change, clock, travel }) =>
     playStyle(stage, target, change, clock, travel),
 }
@@ -131,7 +135,8 @@ export class Player {
   private moving = new Set<Travel>()
   /** By batch: what the edit pushed aside, first as measured and then held where it stood. */
   private shifts = new Map<number, Shift[]>()
-  private followers = new Map<number, Travel>()
+  private followers = new Map<number, Travel[]>()
+  private crowds = new Map<number, TargetChange[]>()
   /** Real words kept out of sight under the old ones, for edits that wait for their turn. */
   private veils: Travel[] = []
   /** By batch and uid: how far a cue starts from where it is measured. */
@@ -141,6 +146,7 @@ export class Player {
   private following: AbortController | null = null
   private playing = 0
   private measuring = 0
+  private resumeTransitions = () => {}
   private reduced = matchMedia("(prefers-reduced-motion: reduce)")
   resolve: (uid: string) => Element | undefined = () => undefined
   /** The earlier value of a text node, where the page was seen to rewrite one. */
@@ -154,7 +160,7 @@ export class Player {
     this.reduced.addEventListener("change", () => this.cancel())
   }
 
-  play({ changes, label, authors, brief, shifts }: Group) {
+  play({ changes, label, authors, brief, shifts, crowd }: Group) {
     if (changes.length === 0) return
     const batch = ++this.batches
     const replaced = new Set<number>()
@@ -180,6 +186,7 @@ export class Player {
         .filter((other) => !this.pending.some((item) => item.batch === other))
         .map((other) => this.shifts.get(other) ?? [])
       this.shifts.set(batch, [...older, shifts].reduce(joinShifts))
+      if (crowd) this.crowds.set(batch, crowd)
     }
     this.budget()
     this.syncHolds()
@@ -232,17 +239,28 @@ export class Player {
     const all = () => [
       ...this.waiting.values(),
       ...this.moving,
-      ...this.followers.values(),
+      ...[...this.followers.values()].flat(),
       ...this.veils,
       ...this.running.flatMap(({ stage }) => stage.veils),
     ]
-    if (this.measuring++ === 0) for (const travel of all()) travel.show(true)
+    if (this.measuring++ === 0) {
+      for (const travel of all()) travel.show(true)
+      this.resumeTransitions = skipTransitions()
+    }
     let done = false
     return () => {
       if (done) return
       done = true
-      if (--this.measuring === 0) for (const travel of all()) travel.show(false)
+      if (--this.measuring > 0) return
+      this.resumeTransitions()
+      for (const travel of all()) travel.show(false)
     }
+  }
+
+  /** The one that the cue of an item will move as well. */
+  private carried(item: Item): Travel | undefined {
+    const travel = this.waiting.get(item)
+    return travel?.untilCue ? undefined : travel
   }
 
   /** Without this, waiting edits would show their result, jump back and then play. */
@@ -268,28 +286,37 @@ export class Player {
       if (this.held.has(batch) || batch === this.playing || this.reduced.matches) continue
       this.held.add(batch)
       const items = full(batch)
-      const travels = items.flatMap((item) => this.waiting.get(item) ?? [])
+      const travels = items.flatMap((item) => this.carried(item) ?? [])
       const targets = items.flatMap((item) => {
         const { change } = item
         // What is gone has no element. Its uid may by now stand for another one.
         const element = recipeOf(change) === "leave" ? undefined : this.resolve(change.uid)
         if (!element || element === document.body) return []
-        return [{ uid: change.uid, element, place: placeOf(change, this.waiting.has(item)) }]
+        return [
+          { uid: change.uid, element, place: placeOf(change, this.carried(item) !== undefined) },
+        ]
       })
       const { travel, rides } = followersOf(shifts, targets, travels, this.resolve)
       this.rides.set(batch, rides)
-      travel?.show(true)
-      if (travel) this.followers.set(batch, travel)
+      const crowd = crowdOf(this.crowds.get(batch) ?? [], this.resolve)
+      const followers = [travel, crowd].filter((each) => each !== null)
+      for (const each of followers) each.show(true)
+      this.followers.set(batch, followers)
     }
     for (const veil of this.veils) veil.end()
     this.veils = []
     const holds = this.pending.flatMap(({ change, label, brief, batch }) => {
+      const leave = actionOf(change, "leave")
+      // What is gone stays in sight until its cue lets it fade.
+      if (leave)
+        return label && !brief && !this.reduced.matches
+          ? ghostOf([change.before, ...leave.inside])
+          : []
       const text = actionOf(change, "text")
       const target = this.resolve(change.uid)
       if (!text || !target || !label || brief || this.reduced.matches) return []
       if (ownText(target) !== normalizeText(text.after)) return []
-      const { height } = change.before.rect
-      const hold = holdText(target, text.before, text.after, height, this.oldText)
+      const hold = holdText(target, change, text, this.oldText)
       const ride = this.rides.get(batch)?.get(change.uid)
       if (!hold) return []
       if (hold.veil) this.veils.push(hold.veil)
@@ -301,8 +328,9 @@ export class Player {
   }
 
   private drop(batch: number) {
-    this.followers.get(batch)?.end()
+    for (const travel of this.followers.get(batch) ?? []) travel.end()
     this.followers.delete(batch)
+    this.crowds.delete(batch)
     this.shifts.delete(batch)
     this.rides.delete(batch)
     this.held.delete(batch)
@@ -315,8 +343,7 @@ export class Player {
       const ride = items.includes(item) ? rides?.get(item.change.uid) : undefined
       return ride ? [rideOf(stage.layers, ride)] : []
     })
-    const followers = this.followers.get(batch)
-    if (followers) travels.push(followers)
+    travels.push(...(this.followers.get(batch) ?? []))
     const controller = new AbortController()
     this.following = controller
     const clock = new Clock(controller.signal, this.speed)
@@ -365,7 +392,8 @@ export class Player {
     const running: Running = { item, stage, controller, endsAt }
     this.running.push(running)
     stage.cursor.note(noteOf(item.change, recipeOf(item.change)))
-    const travel = this.waiting.get(item)
+    // One that was only held is let go by `syncHolds`, once its copy has been drawn.
+    const travel = this.carried(item)
     if (travel) {
       this.waiting.delete(item)
       this.moving.add(travel)
@@ -425,11 +453,16 @@ export class Player {
 
   cancel() {
     this.pending = []
-    for (const travel of [...this.waiting.values(), ...this.followers.values(), ...this.veils])
+    for (const travel of [
+      ...this.waiting.values(),
+      ...[...this.followers.values()].flat(),
+      ...this.veils,
+    ])
       travel.end()
     this.veils = []
     this.waiting.clear()
     this.followers.clear()
+    this.crowds.clear()
     this.shifts.clear()
     this.rides.clear()
     this.held.clear()

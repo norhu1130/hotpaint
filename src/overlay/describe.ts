@@ -98,8 +98,12 @@ function memberOf(property: StyleName, from: string, to: string): string {
   return (members[index] ?? NAMES[property]).replace(/^-webkit-/, "")
 }
 
-const short = (property: StyleName, value: string) =>
-  property === "fontFamily" ? (value.split(",")[0] ?? value).replace(/["']/g, "").trim() : value
+function short(property: StyleName, value: string): string {
+  if (property === "fontFamily") return (value.split(",")[0] ?? value).replace(/["']/g, "").trim()
+  // Any huge number makes the ends round. Tailwind writes infinity.
+  if (property === "borderRadius" && Number.parseFloat(value) >= 999) return "full"
+  return value
+}
 
 const size = ({ width, height }: { width: number; height: number }) =>
   `${Math.round(width)} × ${Math.round(height)}`

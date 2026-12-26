@@ -27,7 +27,7 @@ export const TEXTUAL =
   "span,div,li,label,blockquote,figcaption,td,th,dt,dd,strong,em,small,code,b,i,u,s,mark,q,cite,abbr,dfn,kbd,samp,var,sub,sup,time,data,ins,del,pre,summary,legend,caption,address,bdi,bdo,rt,font"
 /** Tracked without text when they paint a background, border or shadow of their own. */
 export const BOX =
-  "div,dl,menu,figure,fieldset,details,dialog,hgroup,search,table,thead,tbody,tfoot,tr,center,dir,hr,li,td,th"
+  "div,dl,menu,figure,fieldset,details,dialog,hgroup,search,table,thead,tbody,tfoot,tr,center,dir,hr,li,td,th,span,i,b,em,strong,small,mark,label,sub,sup,code,kbd,u,s,abbr,time,data,figcaption,blockquote,pre,address,summary,legend,caption,dt,dd"
 const CANDIDATE = `${SEMANTIC},${MEDIA},${TEXTUAL},${BOX}`
 
 /** Editable fields, live regions and framework or Hotpaint UI are never read. */
@@ -366,6 +366,42 @@ function animatedElements(): Set<Element> {
     if (effect.target && effect.target.getRootNode() === document) elements.add(effect.target)
   }
   return elements
+}
+
+/** A transition that takes longer is an animation to look at, and not the way to a new style. */
+const MAX_TRANSITION = 1000
+
+function isPassing(animation: Animation): boolean {
+  if (!(animation instanceof CSSTransition) || animation.playState !== "running") return false
+  const end = animation.effect?.getComputedTiming().endTime
+  return typeof end === "number" && end <= MAX_TRANSITION
+}
+
+/**
+ * Ends the transitions of an element that is held in its old look. They would win over that,
+ * and a cue shows the way to the new look instead.
+ */
+export function endTransitions(element: Element) {
+  for (const animation of element.getAnimations()) if (isPassing(animation)) animation.finish()
+}
+
+/**
+ * Puts the running transitions of the page at their end until the returned function is called.
+ * An edit starts them on every element with a `transition`, and what counts is where they lead.
+ * Nobody sees or hears of it, because they go on from where they were within the same task.
+ */
+export function skipTransitions(): () => void {
+  const skipped: [Animation, CSSNumberish][] = []
+  for (const animation of document.getAnimations?.() ?? []) {
+    const { currentTime } = animation
+    if (currentTime === null || !isPassing(animation)) continue
+    animation.currentTime = animation.effect!.getComputedTiming().endTime!
+    skipped.push([animation, currentTime])
+  }
+  return () => {
+    for (const [animation, time] of skipped)
+      if (animation.playState !== "idle") animation.currentTime = time
+  }
 }
 
 /** True while a finite page transition runs, so the caller should wait for it to finish. */

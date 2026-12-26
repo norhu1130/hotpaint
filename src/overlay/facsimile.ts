@@ -10,6 +10,11 @@ export const TEXT_STYLES = [
   "fontStyle",
   "fontStretch",
   "fontKerning",
+  "fontOpticalSizing",
+  "fontVariantCaps",
+  "fontVariantEastAsian",
+  "fontVariantLigatures",
+  "fontVariantNumeric",
   "fontFeatureSettings",
   "fontVariationSettings",
   "letterSpacing",
@@ -24,6 +29,31 @@ export const TEXT_STYLES = [
   "direction",
   "color",
 ] as const
+
+/** Measured earlier values, for a copy that shows the old look. */
+export type OldStyles = Partial<Record<(typeof TEXT_STYLES)[number], string>>
+
+/** Letters are a little bolder on a Mac without this, and many pages set it. */
+const smoothAs = (copy: HTMLElement, computed: CSSStyleDeclaration) =>
+  copy.style.setProperty(
+    "-webkit-font-smoothing",
+    computed.getPropertyValue("-webkit-font-smoothing"),
+  )
+
+/** Gives a copy these styles. Returns the values they replace. */
+export function wear(copy: HTMLElement, styles: OldStyles): OldStyles {
+  const worn: OldStyles = {}
+  for (const name of TEXT_STYLES) {
+    const value = styles[name]
+    if (!value) continue
+    worn[name] = copy.style[name]
+    copy.style[name] = value
+    // The fill of a copy is set, and would win over its color.
+    if (name === "color" && copy.style.getPropertyValue("-webkit-background-clip") !== "text")
+      copy.style.setProperty("-webkit-text-fill-color", value)
+  }
+  return worn
+}
 
 const BOX_STYLES = [
   "backgroundColor",
@@ -180,6 +210,26 @@ export function measureText(element: Element): TextMetrics | null {
 }
 
 /**
+ * The same for the words next to an icon: the only text of an element whose other children
+ * have none.
+ */
+export function measureLabel(element: Element): TextMetrics | null {
+  if (element.childElementCount === 0) return measureText(element)
+  if ([...element.children].some((child) => child.textContent?.trim())) return null
+  const words = [...element.childNodes].filter(
+    (node) => node instanceof Text && node.data.trim() !== "",
+  )
+  if (words.length !== 1 || getComputedStyle(element).writingMode !== "horizontal-tb") return null
+  const range = document.createRange()
+  range.selectNodeContents(words[0]!)
+  const rects = [...range.getClientRects()].filter((rect) => rect.width > 0)
+  if (rects.length !== 1) return null
+  const { x, y, width, height } = rects[0]!
+  const glyphs = { x, y, width, height }
+  return { glyphs, content: glyphs, align: "left" }
+}
+
+/**
  * An inert line of text that lands on the same pixels as the original. `old` replaces
  * single styles with measured earlier values.
  */
@@ -193,6 +243,7 @@ export function textLine(
   line.className = "line"
   const computed = getComputedStyle(element)
   for (const name of TEXT_STYLES) line.style[name] = old[name] || computed[name]
+  smoothAs(line, computed)
   line.style.textAlign = metrics.align
   line.style.lineHeight = `${metrics.glyphs.height}px`
   place(line, {
@@ -356,6 +407,7 @@ export function blockCover(
   oldHeight: number,
   oldOf: (node: Text) => string | undefined,
   surface: string | null,
+  old: OldStyles = {},
 ): HTMLElement | null {
   if (!element.textContent?.trim()) return null
   if (!surface && element.childElementCount > 0) return null
@@ -378,9 +430,11 @@ export function blockCover(
   const block = document.createElement("div")
   block.className = "block"
   for (const name of TEXT_STYLES) block.style[name] = computed[name]
+  smoothAs(block, computed)
   for (const name of BLOCK_STYLES) block.style[name] = computed[name]
   block.style.width = `${width}px`
   if (!surface && !paintText(block, element, { x: box.x + left, y: box.y + top })) return null
+  wear(block, old)
   block.append(...content)
   mask.append(block)
   return mask

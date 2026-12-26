@@ -201,6 +201,129 @@ function apart(samples: Sample[], read: (sample: Sample) => Box | null) {
   })
   return { frames: gaps.length, worst: Math.max(...gaps) }
 }
+
+/** The value of a property of `#probe` in every painted frame, and what the overlay shows then. */
+function watchProbe(property: string) {
+  const seen: Window["probe"] = []
+  Object.assign(window, { probe: seen })
+  const read = new ResizeObserver(() => {
+    const root = document.querySelector("hotpaint-overlay")!.shadowRoot!
+    const cue = [...root.querySelectorAll(".tag, .marked, .block")].map((node) => node.textContent)
+    const value = getComputedStyle(document.querySelector("#probe")!).getPropertyValue(property)
+    seen.push({ cue: cue.join(" "), value })
+  })
+  const next = () => {
+    requestAnimationFrame(next)
+    read.unobserve(document.body)
+    read.observe(document.body)
+  }
+  next()
+}
+
+const FILL = "background-color"
+for (const [name, probe, from, to, property, cue] of [
+  ["a fill", "background: '#171717' }}>Save", "#171717", "#4f46e5", FILL, "fill"],
+  [
+    "a fill with a transition",
+    "transition: 'all 150ms', background: '#171717' }}>Save",
+    "#171717",
+    "#4f46e5",
+    FILL,
+    "fill",
+  ],
+  [
+    "a gradient",
+    "background: 'none' }}>Save",
+    "'none'",
+    "'linear-gradient(red, blue)'",
+    "background-image",
+    "background-image",
+  ],
+  [
+    "words and a fill",
+    "background: '#171717' }}>Save",
+    "#171717' }}>Save",
+    "#4f46e5' }}>Store",
+    FILL,
+    "Save",
+  ],
+  [
+    "words next to an icon and a fill",
+    "background: '#171717' }}><svg width='9' height='9' />Save",
+    "#171717' }}><svg width='9' height='9' />Save",
+    "#4f46e5' }}><svg width='9' height='9' />Store",
+    FILL,
+    "Save",
+  ],
+] as const)
+  test(`E78 ${name} that waits for its turn does not show early`, async ({ app }) => {
+    app.write(PAGE, [
+      "{/* slot */}",
+      `<button key="probe" id="probe" style={{ color: "#fff", ${probe}</button>`,
+    ])
+    await rebuilt()
+    await app.open("/live")
+    await expect(app.page.locator("#probe")).toBeVisible()
+    await app.page.waitForTimeout(1500)
+    await app.page.evaluate(watchProbe, property)
+    await app.edit(PAGE, "A line below everything", "Other words below everything")
+    await app.page.waitForFunction(() => window.samples.some((s) => s.marked))
+    await app.edit(PAGE, from, to)
+    await app.playback()
+    const seen = await app.page.evaluate(() => window.probe)
+    const turn = seen.findIndex((frame) => frame.cue.includes(cue))
+    expect(turn).toBeGreaterThan(0)
+    expect(new Set(seen.slice(0, turn).map(({ value }) => value)).size).toBe(1)
+    expect(seen.at(-1)!.value).not.toBe(seen[0]!.value)
+    expect(await noneLeft(app)).toBe(0)
+  })
+
+test("E80 what is changed beyond the limit of six turns together with the rest", async ({
+  app,
+}) => {
+  const items = `<ol key="crowd">{[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
+    <li key={n} id={n === 9 ? "probe" : undefined} style={{ color: "#171717" }}>Item {n}</li>
+  ))}</ol>`
+  app.write(PAGE, ["{/* slot */}", items])
+  await rebuilt()
+  await app.open("/live")
+  await expect(app.page.locator("#probe")).toBeVisible()
+  await app.page.waitForTimeout(1500)
+  await app.page.evaluate(watchProbe, "color")
+  await app.edit(PAGE, "#171717", "#dc2626")
+  await app.playback()
+  const seen = await app.page.evaluate(() => window.probe)
+  const first = seen.findIndex(({ cue }) => cue.includes("Claude"))
+  expect(new Set(seen.slice(0, first + 6).map(({ value }) => value)).size).toBe(1)
+  expect(new Set(seen.map(({ value }) => value)).size).toBeGreaterThan(3)
+  await expect(app.page.locator("#probe")).toHaveCSS("color", "rgb(220, 38, 38)")
+  expect(await noneLeft(app)).toBe(0)
+})
+
+test("E81 what the page did before an edit is not shown as part of it", async ({ app }) => {
+  await app.open("/live")
+  await app.page.locator("#sized").evaluate((element) => element.remove())
+  await app.page.waitForTimeout(1600)
+  await app.edit(PAGE, "A line below everything", "Other words below everything")
+  const samples = await app.playback()
+  expect(count(samples, named)).toBe(1)
+  expect(samples.every((s) => !s.note.includes("removed"))).toBe(true)
+})
+
+test("E79 a bar without words is followed, whatever its tag", async ({ app }) => {
+  const bar = (color: string) =>
+    `<i key="bar" style={{ display: "block", width: 200, height: 12, background: "${color}" }} />`
+  app.write(PAGE, ["{/* slot */}", bar("#3c4048")])
+  await rebuilt()
+  await app.open("/live")
+  await expect(app.page.locator("main i").first()).toBeVisible()
+  await app.page.waitForTimeout(1500)
+  await app.edit(PAGE, "#3c4048", "#f06450")
+  const samples = await app.playback()
+  expect(count(samples, named)).toBe(1)
+  expect(samples.some((s) => s.note.startsWith("fill"))).toBe(true)
+})
+
 const SLOT: [string, string] = ["{/* slot */}", '<p key="fresh" id="fresh">Brand new line</p>']
 const RED = 'style={{ color: "#dc2626" }}'
 

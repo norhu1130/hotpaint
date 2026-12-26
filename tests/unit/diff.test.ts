@@ -74,6 +74,25 @@ describe("cascades", () => {
       ),
     ).toEqual([["a", "text"]])
   })
+  test("a new width does not explain a move in another part of the page", () => {
+    const heading = snap("heading", { tag: "h1", parentKey: "main:0", rect: rect(0, 0, 900) })
+    const words = (text: string, width: number) =>
+      snap("words", {
+        tag: "span",
+        parentKey: "main:0>h1:0",
+        ancestor: "heading",
+        text,
+        rect: rect(0, 0, width),
+      })
+    const panel = (x: number) =>
+      snap("panel", { tag: "aside", parentKey: "main:0>section:0", rect: rect(x, 200) })
+    const changes = diffFrames(
+      frame(heading, words("with distributed tracing", 400), panel(100)),
+      frame(heading, words("before your users do", 340), panel(400)),
+    )
+    expect(changes.map((change) => change.uid)).toEqual(["words", "panel"])
+  })
+
   test("children travel with their parent", () => {
     const after = [section, h1, p, cta].map((item) => ({
       ...item,

@@ -68,6 +68,7 @@ declare global {
     samples: Sample[]
     /** What single tests leave on the page to come back to. */
     putForward: (ms: number) => void
+    probe: { cue: string; value: string }[]
     seen: { clock: number; box: number; words: number }[]
     old: Element
     same?: boolean

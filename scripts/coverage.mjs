@@ -313,7 +313,7 @@ const lines = [
   "",
   "## HTML elements",
   "",
-  `${elements.length} elements. SVG and MathML content is not listed. The \`svg\` root is tracked as a box and everything inside it is excluded. MathML elements are never candidates. \`li\`, \`td\` and \`th\` are also tracked without text when they paint a background, border or shadow.`,
+  `${elements.length} elements. SVG and MathML content is not listed. The \`svg\` root is tracked as a box and everything inside it is excluded. MathML elements are never candidates. Most of those that are tracked while they hold text, such as \`div\`, \`li\`, \`td\`, \`span\` and \`i\`, are also tracked without it when they paint a background, border or shadow.`,
   "",
   "| Group | Count | Elements |",
   "| --- | --- | --- |",
