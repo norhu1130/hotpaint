@@ -54,7 +54,7 @@ Works with **Next.js**, **Nuxt**, **SvelteKit**, **React Router**, and **React, 
 - **Several changes at once** get a cursor each.
 - **Edits you missed** in another tab wait for you, ready to replay.
 
-Your app stays interactive the whole time. Click, type or scroll, and the animation gets out of your way. Click the Hotpaint button to pause it.
+Your app stays interactive the whole time. Click, type or scroll, and the animation gets out of your way. Click the Hotpaint button to pause it, or the one next to it to change the speed.
 
 The cursor replays changes that your agent has already made. It does not show what the agent is thinking.
 
@@ -68,12 +68,13 @@ This runs your app as it was on `main` next to how it is now, compares the pages
 
 ## Agents
 
-| Agent                                                 | Tested with                        |
-| ----------------------------------------------------- | ---------------------------------- |
-| Claude Code                                           | Real sessions                      |
-| Codex, Gemini CLI, OpenCode                           | The real CLI with a scripted model |
-| Cursor, Copilot CLI, Antigravity CLI, Devin, Windsurf | Documented hook formats only       |
-| Aider and other command line agents                   | Start them with `hotpaint run`     |
+| Agent                                           | Tested with                        |
+| ----------------------------------------------- | ---------------------------------- |
+| Claude Code                                     | Real sessions                      |
+| OpenCode                                        | The real CLI with a real model     |
+| Codex, Gemini CLI, Copilot CLI, Antigravity CLI | The real CLI with a scripted model |
+| Cursor, Devin, Windsurf                         | Documented hook formats only       |
+| Aider and other command line agents             | Start them with `hotpaint run`     |
 
 `init` finds the agents on your computer. Some, like Codex, ask you to trust the hooks first. [Agent setup](docs/AGENT_SETUP.md)
 

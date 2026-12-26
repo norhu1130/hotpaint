@@ -74,7 +74,7 @@ const formerEntries = (event: string) => {
   ]
 }
 
-const each = (events: string[], entry: Entry) =>
+const each = <T>(events: string[], entry: T) =>
   Object.fromEntries(events.map((event) => [event, entry]))
 /** The nested form that most agents took over from Claude Code. */
 const nested = (id: string, extra: Entry) => ({
@@ -97,13 +97,19 @@ export default plugin
 const COPILOT = `${JSON.stringify(
   {
     version: 1,
-    hooks: each(["PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"], {
-      type: "command",
-      // Copilot refuses the tool when a hook fails, so this one never does.
-      bash: `${command("copilot")} || true`,
-      powershell: `${command("copilot")}; exit 0`,
-      timeoutSec: 5,
-    }),
+    // A list for each event. Copilot skips the whole file, without a word, when one is not.
+    hooks: each(
+      ["PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"],
+      [
+        {
+          type: "command",
+          // Copilot refuses the tool when a hook fails, so this one never does.
+          bash: `${command("copilot")} || true`,
+          powershell: `${command("copilot")}; exit 0`,
+          timeoutSec: 5,
+        },
+      ],
+    ),
   },
   null,
   2,
@@ -173,6 +179,7 @@ export const TARGETS: Target[] = [
   {
     id: "copilot",
     file: ".github/hooks/hotpaint.json",
+    note: "Copilot runs hooks of a repository only in a folder that you trust.",
     home: [".copilot"],
     kind: "file",
     text: COPILOT,

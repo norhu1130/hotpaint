@@ -3,7 +3,7 @@
  * look at what the bridge makes of the hooks that `init` wrote for them. No account is used:
  * every agent gets an empty home folder of its own, and no request leaves this computer.
  *
- *   npm run build && node scripts/check-agents.mjs [codex opencode gemini run]
+ *   npm run build && node scripts/check-agents.mjs [codex opencode gemini antigravity copilot run]
  *
  * The agents run in a sandbox of macOS that has no network but this computer and cannot read
  * this repository. An agent that ignores its settings would otherwise fall back to a model on
@@ -168,13 +168,12 @@ const chat = (name, input) => (url, body) => {
   return [chunk(delta, null), chunk({}, done ? "stop" : "tool_calls"), "[DONE]"]
 }
 
-const gemini = (input) => (url, body) => {
+const gemini = (name, input) => (url, body) => {
   if (!url.includes("enerateContent"))
     return url.includes("countTokens") ? { totalTokens: 1 } : null
   const done = JSON.stringify(body.contents ?? "").includes("functionResponse")
-  const edits = JSON.stringify(body.tools ?? "").includes('"replace"')
-  const parts =
-    done || !edits ? [{ text: "Done." }] : [{ functionCall: { name: "replace", args: input } }]
+  const edits = JSON.stringify(body.tools ?? "").includes(`"${name}"`)
+  const parts = done || !edits ? [{ text: "Done." }] : [{ functionCall: { name, args: input } }]
   const reply = {
     candidates: [{ content: { role: "model", parts }, finishReason: "STOP", index: 0 }],
     usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 },
@@ -243,7 +242,7 @@ const AGENTS = {
   gemini: {
     version: ["gemini", ["--version"]],
     answer: (app) =>
-      gemini({
+      gemini("replace", {
         file_path: join(app, "app/page.tsx"),
         instruction: "Change the heading",
         old_string: "Old words",
@@ -260,6 +259,55 @@ const AGENTS = {
       )
       const env = { GEMINI_API_KEY: "none", GOOGLE_GEMINI_BASE_URL: url }
       return ["gemini", ["--yolo", "-m", "gemini-2.5-pro", "-p", "Change the heading"], env]
+    },
+  },
+  antigravity: {
+    version: ["agy", ["--version"]],
+    answer: (app) =>
+      gemini("edit_file", {
+        Path: join(app, "app/page.tsx"),
+        Target: "Old words",
+        Replacement: "New words",
+      }),
+    start(app, home, url) {
+      const settings = join(home, ".gemini/antigravity-cli/settings.json")
+      mkdirSync(dirname(settings), { recursive: true })
+      writeFileSync(
+        settings,
+        JSON.stringify({
+          modelProvider: "gemini",
+          trustedWorkspaces: [app],
+          enableTelemetry: false,
+        }),
+      )
+      const env = { GEMINI_API_KEY: "none", GOOGLE_GEMINI_BASE_URL: url }
+      const args = ["--no-server", "--dangerously-skip-permissions", "-p", "Change the heading"]
+      return ["agy", args, env]
+    },
+  },
+  copilot: {
+    version: ["copilot", ["--version"]],
+    answer: (app) =>
+      chat("edit", {
+        path: join(app, "app/page.tsx"),
+        old_str: "Old words",
+        new_str: "New words",
+      }),
+    start(_app, home, url) {
+      mkdirSync(join(home, ".copilot"))
+      writeFileSync(
+        join(home, ".copilot/providers.json"),
+        JSON.stringify({
+          providers: [{ name: "local", type: "openai", baseUrl: `${url}/v1` }],
+          models: [{ id: "scripted", provider: "local" }],
+        }),
+      )
+      const args = ["--model", "local/scripted", "--allow-all-tools", "-p", "Change the heading"]
+      return [
+        "copilot",
+        args,
+        { COPILOT_OFFLINE: "true", COPILOT_AUTO_UPDATE: "false", COPILOT_ALLOW_ALL: "true" },
+      ]
     },
   },
   /** An agent without hooks, here a shell that writes the file. */

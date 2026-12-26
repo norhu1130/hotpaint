@@ -31,7 +31,7 @@ inputs:
     description: "Write the result as a comment into the pull request. Needs `pull-requests: write`."
     default: "true"
   image-branch:
-    description: "Branch that keeps the pictures for the comment, such as hotpaint-images. Only for public repositories. Needs `contents: write`. Without it the comment links to the report."
+    description: "Branch that keeps the pictures for the comment, such as hotpaint-images. Needs `contents: write`. Without it the comment links to the report."
   version:
     description: Version of the package, or the path of a tarball. Defaults to the one that belongs to this action.
   token:

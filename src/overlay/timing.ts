@@ -1,6 +1,8 @@
 /** Quick to start and slow to arrive, as a hand moves a pointer. */
 export const EASE = "cubic-bezier(.22,1,.36,1)"
 /** For what moves on the page itself, which starts from rest. */
+export const EASE_BOTH = "ease-in-out"
+
 /** The beats of a cue in ms: the pointer gets there, the change happens, the marks go. */
 export const REACH = 250
 export const ACT = 400
@@ -9,10 +11,11 @@ export const FADE = 150
 export const SLOW_REACH = 300
 export const SLOW_ACT = 500
 
-export const EASE_BOTH = "ease-in-out"
-
-/** Waits that end within this many ms of each other end in the same task. */
-const TOGETHER = 4
+/**
+ * Waits that end within this many ms of each other, about a frame, end in the same task. On a
+ * slow computer the cues of one edit begin some ms apart, because each of them measures first.
+ */
+const TOGETHER = 16
 type Slot = { due: number; waiters: Set<() => void> }
 const slots: Slot[] = []
 

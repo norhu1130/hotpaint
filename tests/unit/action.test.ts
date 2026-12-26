@@ -269,11 +269,13 @@ test("never writes pictures to a branch with code", async () => {
   expect(github.comments).toHaveLength(1)
 })
 
-test("links to the report in a private repository", async () => {
-  const { output } = await run(IMAGES, { isPrivate: true })
-  expect(output).toContain("private repository")
-  expect(github.refs.size).toBe(0)
-  expect(github.comments[0]!.body).not.toContain("<img")
+test("shows the pictures of a private repository from its own address", async () => {
+  expect((await run(IMAGES, { isPrivate: true })).output).toBe("")
+  const sources = [...github.comments[0]!.body.matchAll(/<img src="([^"]*)"/g)].map(
+    ([, src]) => src,
+  )
+  expect(sources).toHaveLength(3)
+  for (const src of sources) expect(src).toMatch(/^https:\/\/github\.test\/o\/r\/raw\//)
 })
 
 test("warns and goes on when the token may only read, as for a fork", async () => {

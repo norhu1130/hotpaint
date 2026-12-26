@@ -121,6 +121,8 @@ async function keepPictures(names) {
     try {
       if (parent) await api("PATCH", `git/refs/${ref}`, { sha, force: false })
       else await api("POST", "git/refs", { ref: `refs/heads/${branch}`, sha })
+      // GitHub leaves an address of its own as it is, so whoever may read a private repository
+      // sees its pictures too.
       return `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/raw/${sha}/${own}`
     } catch (error) {
       // Another pull request was faster.
@@ -227,12 +229,6 @@ function reasonOf(error) {
 async function publishPictures({ pages }) {
   if (!INPUT_IMAGE_BRANCH.trim() || number === undefined) return ""
   const names = pages.flatMap(({ files }) => Object.values(files).filter(Boolean))
-  if (event.repository.private) {
-    warn(
-      "GitHub cannot show pictures of a private repository in a comment. It links to the report.",
-    )
-    return ""
-  }
   if (names.length === 0) return ""
   try {
     return await keepPictures(names)

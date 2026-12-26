@@ -9,7 +9,9 @@ export default defineConfig({
   fullyParallel: true,
   // Every worker runs its own Next.js dev server. The machines of GitHub are small.
   workers: process.env.CI ? 2 : 3,
-  retries: 0,
+  // There a dev server can need more than the 3.5 seconds in which a change counts as that of an
+  // edit. What passes only the second time is reported as flaky.
+  retries: process.env.CI ? 1 : 0,
   reporter: [["list"], ["json", { outputFile: "evidence/e2e-results.json" }]],
   projects: [
     { name: "chromium", testIgnore: /timing|motion/ },

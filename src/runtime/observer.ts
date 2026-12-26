@@ -48,6 +48,8 @@ type ObserverOptions = {
   seen: (seq: number) => void
   /** Started by taking the pause away, not by loading the page. */
   resumed: boolean
+  /** Whether to animate elements that an edit adds or removes. */
+  comings: () => boolean
   /** Told which missed edits can be looked at. */
   offer: (offer: MissedOffer) => void
 }
@@ -676,6 +678,8 @@ export class Observer {
     const label = doubtful ? null : author(choice.changes[0]!)
     const authors = new Map(choice.changes.map((change) => [change.uid, author(change)]))
     for (const edit of edits) edit.shown = choice.level
+    const calm = !this.options.comings() && choice.all.some(comesOrGoes)
+    const wanted = (change: TargetChange) => !calm || !comesOrGoes(change)
     // Owned edits are not ticks, however quickly they follow each other.
     for (const change of choice.changes) {
       this.restless.forget(change)
@@ -689,8 +693,17 @@ export class Observer {
       `shown: ${choice.changes.length} of ${choice.total} places, ${choice.level}` +
         `${label ? "" : ", unnamed"}${brief ? ", still" : ""}`,
     )
-    const crowd = choice.all.slice(choice.changes.length)
-    const group = { changes: choice.changes, label, authors, brief, shifts, crowd }
+    const crowd = choice.all.slice(choice.changes.length).filter(wanted)
+    const group: Group = {
+      changes: choice.changes.filter(wanted),
+      label,
+      authors,
+      brief,
+      // A new element that stands there at once needs its room at once.
+      shifts: calm ? undefined : shifts,
+      crowd,
+    }
+    if (calm) this.options.log("added and removed elements are not animated: turned off")
     this.latest = { at: now, group }
     this.player.play(group)
   }

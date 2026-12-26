@@ -324,6 +324,82 @@ test("E79 a bar without words is followed, whatever its tag", async ({ app }) =>
   expect(samples.some((s) => s.note.startsWith("fill"))).toBe(true)
 })
 
+const BADGE = `<my-badge key="badge" id="fresh" style={{ background: "#3c4048", color: "#ffffff" }}>New</my-badge>`
+
+test("E82 an element with a name of its own is followed like any other", async ({ app }) => {
+  app.write(PAGE, ["{/* slot */}", BADGE])
+  await rebuilt()
+  await app.open("/live")
+  await expect(app.page.locator("my-badge")).toHaveText("New")
+  await app.edit(PAGE, ">New<", ">Updated<")
+  const typed = await app.playback()
+  expect(count(typed, named)).toBe(1)
+  expect(typed.some((s) => s.marked === "New")).toBe(true)
+  await app.baseline()
+  await app.page.evaluate(() => (window.samples.length = 0))
+  await app.edit(PAGE, "#3c4048", "#f06450")
+  const filled = await app.playback()
+  expect(count(filled, named)).toBe(1)
+  expect(filled.some((s) => s.note.startsWith("fill"))).toBe(true)
+  expect(await noneLeft(app)).toBe(0)
+})
+
+test("E83 the settings change the speed at once and are kept", async ({ app }) => {
+  await app.open("/live")
+  const duration = async (from: string, to: string) => {
+    await app.page.evaluate(() => (window.samples.length = 0))
+    await app.edit(PAGE, from, to)
+    const cue = (await app.playback()).filter(named)
+    await app.baseline()
+    return cue.at(-1)!.t - cue[0]!.t
+  }
+  const usual = await duration("A line below everything", "Other words below everything")
+  const settings = app.page.getByRole("button", { name: "Hotpaint settings" })
+  await settings.click()
+  await app.page.getByRole("radio", { name: "Slow" }).check()
+  await app.page.keyboard.press("Escape")
+  await expect(app.page.getByRole("radio", { name: "Slow" })).toBeHidden()
+  await expect(settings).toBeFocused()
+  await app.baseline()
+  const slow = await duration("After the panel", "Some way behind the panel, further down")
+  expect(slow / usual).toBeGreaterThan(1.6)
+  await app.page.reload()
+  await expect(app.chip).toHaveText("Hotpaint · Connected")
+  await settings.click()
+  await expect(app.page.getByRole("radio", { name: "Slow" })).toBeChecked()
+  // A click anywhere else closes it.
+  await app.page.mouse.click(5, 5)
+  await expect(app.page.getByRole("radio", { name: "Slow" })).toBeHidden()
+})
+
+test("E84 added and removed elements come and go at once when that is chosen", async ({ app }) => {
+  await app.open("/live")
+  await app.page.getByRole("button", { name: "Hotpaint settings" }).click()
+  await app.page.getByRole("checkbox", { name: "Animate added and removed elements" }).uncheck()
+  await app.page.keyboard.press("Escape")
+  await app.baseline()
+  await app.rewrite(PAGE, SLOT)
+  await expect(app.page.locator("#fresh")).toBeVisible()
+  expect((await app.quiet()).every((s) => !s.tag && !s.outline)).toBe(true)
+  expect((await app.trail()).some((line) => line.includes("turned off"))).toBe(true)
+  // What else an edit does is still shown, with the new element in its place from the start.
+  const samples = await write(app, [SLOT[1], ""], ["After the panel", "Behind the panel"])
+  expect(count(samples, named)).toBe(1)
+  expect(samples.every((s) => !s.dashed)).toBe(true)
+  expect(samples.some((s) => s.marked === "After the panel")).toBe(true)
+  expect(await noneLeft(app)).toBe(0)
+})
+
+test("E85 a list that is made anew with the same items gets no cue", async ({ app }) => {
+  await app.open("/live")
+  await app.page.locator("#gapped").evaluate((list) => (window.old = list))
+  await app.rewrite(PAGE, ['<ul id="gapped"', '<ul key="anew" id="gapped"'])
+  await expect
+    .poll(() => app.page.evaluate(() => document.getElementById("gapped") !== window.old))
+    .toBe(true)
+  expect((await app.quiet()).every((s) => !s.tag && !s.outline)).toBe(true)
+})
+
 const SLOT: [string, string] = ["{/* slot */}", '<p key="fresh" id="fresh">Brand new line</p>']
 const RED = 'style={{ color: "#dc2626" }}'
 

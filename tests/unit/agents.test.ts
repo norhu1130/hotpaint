@@ -159,6 +159,18 @@ describe("hook files", () => {
     })
   }
 
+  test("copilot: every event has a list of hooks, without which it skips the file", () => {
+    const copilot = TARGETS.find(({ id }) => id === "copilot")!
+    const file = JSON.parse(copilot.kind === "file" ? copilot.text : "") as {
+      version: number
+      hooks: Record<string, { type: string; bash: string }[]>
+    }
+    expect(file.version).toBe(1)
+    expect(Object.keys(file.hooks)).toContain("PreToolUse")
+    for (const hooks of Object.values(file.hooks))
+      expect(hooks).toEqual([expect.objectContaining({ type: "command" })])
+  })
+
   test("agents are picked by name, or by the folders they leave", () => {
     expect(pickAgents("codex, Gemini")).toMatchObject({
       targets: [{ id: "codex" }, { id: "gemini" }],

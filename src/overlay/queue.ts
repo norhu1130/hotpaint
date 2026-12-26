@@ -31,7 +31,7 @@ import {
 } from "./travel"
 import { holdText, playText, textDuration } from "./typing"
 
-/** Longest wait behind earlier edits. */
+/** Longest wait behind earlier edits, at the usual pace. */
 const BUDGET = 2000
 const MIN_SPEED = 0.6
 const HIGHLIGHT_DURATION = 700
@@ -128,7 +128,10 @@ export class Player {
   private draining = false
   private drained: Promise<void> = Promise.resolve()
   private batches = 0
-  private speed = 1
+  /** How long everything takes, as the user likes it. */
+  pace = 1
+  /** Less than 1 when edits wait behind this one. */
+  private hurry = 1
   /** Real elements kept in their old look for edits that wait for their turn. */
   private waiting = new Map<Item, Travel>()
   /** Real elements of the cues that are playing. */
@@ -212,6 +215,10 @@ export class Player {
     while (this.draining) await this.drained
   }
 
+  private get speed() {
+    return this.hurry * this.pace
+  }
+
   private budget() {
     if (this.pending.length === 0) return
     const now = performance.now()
@@ -221,13 +228,13 @@ export class Player {
     for (const item of this.pending)
       longest.set(item.batch, Math.max(longest.get(item.batch) ?? 0, durationOf(item)))
     const queued = [...longest.values()].reduce((sum, duration) => sum + duration, 0)
-    this.speed = Math.min(1, Math.max(0, BUDGET - remaining) / queued)
-    if (this.speed >= MIN_SPEED) return
+    this.hurry = Math.min(1, Math.max(0, BUDGET - remaining / this.pace) / queued)
+    if (this.hurry >= MIN_SPEED) return
     const latest = this.pending.at(-1)!.batch
     this.pending = this.pending
       .filter((item) => item.batch === latest)
       .map((item) => ({ ...item, brief: true }))
-    this.speed = 1
+    this.hurry = 1
     for (const { controller } of active) controller.abort()
   }
 

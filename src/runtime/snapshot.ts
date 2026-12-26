@@ -30,6 +30,17 @@ export const BOX =
   "div,dl,menu,figure,fieldset,details,dialog,hgroup,search,table,thead,tbody,tfoot,tr,center,dir,hr,li,td,th,span,i,b,em,strong,small,mark,label,sub,sup,code,kbd,u,s,abbr,time,data,figcaption,blockquote,pre,address,summary,legend,caption,dt,dd"
 const CANDIDATE = `${SEMANTIC},${MEDIA},${TEXTUAL},${BOX}`
 
+/** An element that the page names itself, such as `my-badge`. No selector covers them all. */
+export const isCustom = (element: Element) => element.localName.includes("-")
+
+/** What to look for on a page, together with the names of its custom elements. */
+function candidatesOf(root: Element): string {
+  const names = new Set<string>()
+  for (const element of root.getElementsByTagName("*"))
+    if (isCustom(element)) names.add(CSS.escape(element.localName))
+  return [CANDIDATE, ...names].join()
+}
+
 /** Editable fields, live regions and framework or Hotpaint UI are never read. */
 export const EXCLUDED = [
   "input",
@@ -83,8 +94,8 @@ export function hasPaint(element: Element): boolean {
 
 const isCandidate = (element: Element) =>
   element.matches(`${SEMANTIC},${MEDIA}`) ||
-  (element.matches(TEXTUAL) && ownText(element) !== "") ||
-  (element.matches(BOX) && hasPaint(element))
+  ((isCustom(element) || element.matches(TEXTUAL)) && ownText(element) !== "") ||
+  ((isCustom(element) || element.matches(BOX)) && hasPaint(element))
 
 /** What a media element shows. A hash stands in for drawn content, which is never kept. */
 function sourceOf(element: Element): string {
@@ -155,7 +166,7 @@ export class Registry {
   /** Reconcile the candidate list with the document. Called only when structure may have changed. */
   refresh() {
     const found = new Set<Element>()
-    for (const element of document.body.querySelectorAll(CANDIDATE)) {
+    for (const element of document.body.querySelectorAll(candidatesOf(document.body))) {
       if (found.size >= MAX_CANDIDATES) break
       if (isCandidate(element) && !isExcluded(element)) found.add(element)
     }
@@ -174,7 +185,7 @@ export class Registry {
 
   /** The element became something to follow, or stopped being it, since the last refresh. */
   isStale(element: Element): boolean {
-    if (!element.isConnected || !element.matches(CANDIDATE)) return false
+    if (!element.isConnected || !(isCustom(element) || element.matches(CANDIDATE))) return false
     return this.candidates.has(element) !== (isCandidate(element) && !isExcluded(element))
   }
 

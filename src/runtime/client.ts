@@ -1,31 +1,15 @@
 import { Player } from "../overlay/queue"
 import { Overlay, type Status } from "../overlay/root"
+import { PACES } from "../overlay/settings"
 import { Connection, type ConnectionState } from "./connection"
 import { Observer } from "./observer"
+import { readMotion, readSettings, writeMotion, writeSettings } from "./preferences"
 
 // Next.js and the plugin for Vite replace these literal names. They are absent under bare `next dev`.
 const PORT = process.env.NEXT_PUBLIC_HOTPAINT_PORT
 const RUN = process.env.NEXT_PUBLIC_HOTPAINT_RUN
 
-const STORAGE_KEY = "hotpaint:motion"
 const SINGLETON = Symbol.for("hotpaint")
-
-function readPreference(): "on" | "off" | null {
-  try {
-    const value = localStorage.getItem(STORAGE_KEY)
-    return value === "on" || value === "off" ? value : null
-  } catch {
-    return null
-  }
-}
-
-function writePreference(on: boolean) {
-  try {
-    localStorage.setItem(STORAGE_KEY, on ? "on" : "off")
-  } catch {
-    // Storage can be blocked. The choice then lasts for this page only.
-  }
-}
 
 /** Hydration must finish first: React owns everything under <html> until then. */
 async function pageReady() {
@@ -42,11 +26,21 @@ async function pageReady() {
 async function main() {
   // An agent or a test that looks at the page must see it as it is. A cue keeps the old look
   // for a moment, which would tell them that the edit did not work.
-  if (navigator.webdriver && readPreference() === null) return
+  if (navigator.webdriver && readMotion() === null) return
   await pageReady()
-  const overlay = new Overlay(() => setMotion(!motion))
+  let settings = readSettings()
+  const overlay = new Overlay({
+    toggle: () => setMotion(!motion),
+    settings,
+    change: (chosen) => {
+      settings = chosen
+      writeSettings(chosen)
+      player.pace = PACES[chosen.pace]
+    },
+  })
   const player = new Player(overlay)
-  let motion = readPreference() !== "off"
+  player.pace = PACES[settings.pace]
+  let motion = readMotion() !== "off"
   let observer: Observer | null = null
   let connection: Connection | null = null
 
@@ -59,6 +53,7 @@ async function main() {
       log: (line) => overlay.note(line),
       seen: (seq) => connection?.seen(seq),
       resumed,
+      comings: () => settings.comings,
       offer: (offer) =>
         overlay.setMissed(offer, {
           next: () => void watcher.showMissed(),
@@ -92,7 +87,7 @@ async function main() {
   }
   const setMotion = (on: boolean) => {
     motion = on
-    writePreference(on)
+    writeMotion(on)
     if (on) start(true)
     else stop()
   }

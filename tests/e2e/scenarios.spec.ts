@@ -453,6 +453,8 @@ test("E23 Escape clears every pointer of one edit, and separate edits take turns
   await app.page.waitForTimeout(1200)
   const seen = (await app.samples()).length
   await app.edit(file, "Bread tomorrow", "Bread at noon")
+  // A dev server that is still busy would bring both edits to the page at once.
+  await expect(app.page.locator("li p").first()).toHaveText("Bread at noon")
   // Recorded sessions leave about a second between two edits. Closer than the file watcher
   // can tell apart, they are one change.
   await app.page.waitForTimeout(600)

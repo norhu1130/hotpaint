@@ -1,5 +1,6 @@
 import { Cursor } from "./cursor"
 import { Selection } from "./selection"
+import { SettingsPanel, type Settings } from "./settings"
 import type { Travel } from "./travel"
 
 export type Status = "Connected" | "DOM only" | "Paused" | "Reconnecting"
@@ -46,7 +47,8 @@ const CSS = `
   filter: drop-shadow(0 1px 2px rgba(23, 23, 23, .3)); }
 .tag { position: absolute; left: 0; top: 0; display: none; padding: 3px 7px; border-radius: 6px;
   background: #FFE3DA; color: #171717; font: 600 11px/14px system-ui, sans-serif; white-space: nowrap; }
-.dock { position: absolute; right: ${INSET}px; bottom: ${INSET}px; display: flex; gap: 8px; }
+.dock { position: absolute; right: ${INSET}px; bottom: ${INSET}px; display: flex; flex-wrap: wrap;
+  justify-content: flex-end; gap: 8px; max-width: calc(100vw - ${2 * INSET}px); white-space: nowrap; }
 .missed { display: flex; }
 .missed[hidden] { display: none; }
 .missed .offer { border-radius: 0; }
@@ -59,6 +61,19 @@ const CSS = `
   font: 500 12px/16px system-ui, sans-serif; }
 .chip:hover, .offer:hover { background: #F1F0EC; }
 .chip:focus-visible, .offer:focus-visible { outline: 2px solid #2563EB; outline-offset: 2px; }
+.gear { pointer-events: auto; display: grid; place-items: center; width: 30px; min-height: 30px; margin: 0 0 0 -4px; padding: 0;
+  cursor: pointer; border: 1px solid #DEDDD8; border-radius: 8px; background: #FAFAF8; color: #171717; }
+.gear:hover, .gear[aria-expanded="true"] { background: #F1F0EC; }
+.gear:focus-visible, .panel input:focus-visible { outline: 2px solid #2563EB; outline-offset: 2px; }
+.gear svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.panel { pointer-events: auto; position: absolute; right: 0; bottom: 100%; margin-bottom: 8px; padding: 12px;
+  display: grid; gap: 10px; border: 1px solid #DEDDD8; border-radius: 8px; background: #FAFAF8; color: #171717;
+  font: 400 12px/16px system-ui, sans-serif; white-space: nowrap; }
+.panel[hidden] { display: none; }
+.panel fieldset { display: flex; gap: 12px; margin: 0; padding: 0; border: 0; }
+.panel legend { margin-bottom: 6px; padding: 0; font-weight: 600; }
+.panel label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.panel input { width: 14px; height: 14px; margin: 0; accent-color: #171717; cursor: pointer; }
 .dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid #77756E; }
 .chip[data-status="Connected"] .dot { background: #FF5C35; border-color: #FF5C35; }
 .chip[data-status="DOM only"] .dot { background: #77756E; }
@@ -70,6 +85,12 @@ export type MissedOffer = {
   certain: boolean
   /** They are being played one after another. */
   touring: boolean
+}
+export type Controls = {
+  /** Pause or go on. */
+  toggle: () => void
+  settings: Settings
+  change: (settings: Settings) => void
 }
 type MissedActions = Record<"next" | "all" | "stop" | "dismiss", () => void>
 
@@ -126,8 +147,8 @@ export class Overlay {
     pointers: document.createElement("div"),
   }
 
-  /** Without `onToggle` there is no button, only what is drawn. */
-  constructor(onToggle?: () => void) {
+  /** Without controls there is no button, only what is drawn. */
+  constructor(controls?: Controls) {
     const shadow = this.host.attachShadow({ mode: "open" })
     // Constructed stylesheets keep working under a strict style-src policy.
     const sheet = new CSSStyleSheet()
@@ -149,7 +170,6 @@ export class Overlay {
     this.chip.className = "chip"
     this.chip.type = "button"
     this.chip.append(dot, this.status)
-    if (onToggle) this.chip.addEventListener("click", onToggle)
     for (const button of [this.showNext, this.showAll, this.dismiss]) {
       button.className = "offer"
       button.type = "button"
@@ -161,7 +181,14 @@ export class Overlay {
     this.missed.append(this.showNext, this.showAll, this.dismiss)
     this.dock.className = "dock"
     this.dock.append(this.missed, this.chip)
-    if (onToggle) shadow.append(this.dock)
+    if (controls) {
+      this.chip.addEventListener("click", controls.toggle)
+      const settings = new SettingsPanel(controls.settings, controls.change)
+      this.dock.append(settings.button, settings.panel)
+      shadow.append(this.dock)
+      const away = (event: Event) => event.target === this.host || settings.show(false)
+      window.addEventListener("pointerdown", away, { capture: true, passive: true })
+    }
     this.ensureMounted()
     window.addEventListener("resize", () => this.placeChip(), { passive: true })
   }
