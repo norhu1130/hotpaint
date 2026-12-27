@@ -9,6 +9,7 @@ import { hooksDisabled } from "./init"
 import { hookState } from "./managed"
 import { readManifest } from "./manifest"
 import { commandsOf, findManager } from "./packages"
+import { bold, dim, green, red, withCode, yellow } from "./paint"
 import { readPackage, readText } from "./project"
 
 const ago = (ms: number) => {
@@ -21,23 +22,23 @@ class Report {
   broken = 0
 
   good(text: string) {
-    console.log(`  ✓ ${text}`)
+    console.log(`  ${green("✓")} ${text}`)
   }
 
   /** Not a mistake, but something is still to do. */
   open(text: string, step: string) {
-    console.log(`  ! ${text}`)
+    console.log(`  ${yellow("!")} ${text}`)
     this.hint(step)
   }
 
   bad(text: string, step?: string) {
     this.broken++
-    console.log(`  ✗ ${text}`)
+    console.log(`  ${red("✗")} ${text}`)
     if (step) this.hint(step)
   }
 
   hint(text: string) {
-    console.log(`    ${text}`)
+    console.log(`    ${withCode(text, dim)}`)
   }
 }
 
@@ -49,7 +50,7 @@ export async function doctor(root: string): Promise<boolean> {
   const say = commandsOf("problem" in manager ? "npm" : manager.name)
   const init = `${say.hotpaint} init`
 
-  console.log("App")
+  console.log(bold("App"))
   const app = appOf(root, pkg, say.install)
   if ("problem" in app) report.bad(app.problem)
   else report.good(`${app.framework.title} ${app.version}`)
@@ -67,7 +68,7 @@ export async function doctor(root: string): Promise<boolean> {
   const running = discovery !== null && (await isLive(discovery))
   const status = running ? await readStatus(discovery) : null
 
-  console.log("\nAgents")
+  console.log(`\n${bold("Agents")}`)
   const left = checkAgents(root, report, init, status)
   if (left.length > 0)
     report.open(
@@ -82,7 +83,7 @@ export async function doctor(root: string): Promise<boolean> {
       `Run \`${init}\` to connect them.`,
     )
 
-  console.log("\nDev server")
+  console.log(`\n${bold("Dev server")}`)
   if (!running)
     report.open(
       "Not running",
@@ -95,7 +96,9 @@ export async function doctor(root: string): Promise<boolean> {
 
   const { broken } = report
   console.log(
-    broken === 0 ? "\nNothing to fix." : `\n${broken} ${broken === 1 ? "thing" : "things"} to fix.`,
+    broken === 0
+      ? `\n${green("Nothing to fix.")}`
+      : `\n${red(`${broken} ${broken === 1 ? "thing" : "things"} to fix.`)}`,
   )
   return broken === 0
 }

@@ -15,6 +15,7 @@ import {
 } from "./managed"
 import { deleteManifest, readManifest, writeManifest, type Manifest } from "./manifest"
 import { commandsOf, findManager, uninstall } from "./packages"
+import { green, withCode } from "./paint"
 import {
   findNextDev,
   parentsOf,
@@ -111,9 +112,9 @@ export async function remove(root: string): Promise<boolean> {
   deleteManifest(root)
   if (!recorded && readPackage(root).devDependencies?.hotpaint !== undefined) {
     const by = uninstallCommand(findManager(root))
-    console.log(`The package is still installed. Remove it with \`${by}\`.`)
+    console.log(withCode(`The package is still installed. Remove it with \`${by}\`.`))
   }
-  console.log("Hotpaint is removed.")
+  console.log(green("Hotpaint is removed."))
   return true
 }
 

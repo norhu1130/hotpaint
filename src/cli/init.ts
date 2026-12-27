@@ -8,6 +8,7 @@ import { appOf, stepsOf, type Edit, type Framework } from "./frameworks"
 import { hookFile, hookState, missingHookKeys, parseSettings, setDevScript } from "./managed"
 import { deleteManifest, readManifest, writeManifest, type Manifest } from "./manifest"
 import { commandsOf, findManager, install, uninstall, type Manager } from "./packages"
+import { bold, dim, green, red, withCode } from "./paint"
 import { repositoryOf } from "../server/repository"
 import {
   parentsOf,
@@ -115,19 +116,19 @@ export function hooksDisabled(root: string): boolean {
 
 /** Lines that go and lines that come. An edit adds a few and never moves one. */
 function printDiff({ file, before, after }: Edit) {
-  console.log(`\n${before === null ? "create" : "update"} ${file}`)
+  console.log(`\n${bold(`${before === null ? "create" : "update"} ${file}`)}`)
   const old = (before ?? "").split(/\r?\n/)
   let at = 0
   for (const line of after.split(/\r?\n/)) {
     const same = old.indexOf(line, at)
     if (same < 0 || line === "") {
-      if (line) console.log(`  + ${line}`)
+      if (line) console.log(green(`  + ${line}`))
       continue
     }
-    for (const gone of old.slice(at, same)) if (gone) console.log(`  - ${gone}`)
+    for (const gone of old.slice(at, same)) if (gone) console.log(red(`  - ${gone}`))
     at = same + 1
   }
-  for (const gone of old.slice(at)) if (gone) console.log(`  - ${gone}`)
+  for (const gone of old.slice(at)) if (gone) console.log(red(`  - ${gone}`))
 }
 
 /** The agents named with `--agents`, or null when nobody named any. */
@@ -160,9 +161,9 @@ type Plan = ReturnType<typeof plan>
 function printPlan({ edits, script, ready }: Plan, first: string | null, verbose: boolean) {
   if (first) console.log(first)
   if (script) {
-    console.log("\nupdate package.json")
-    console.log(`  - "dev": "${script.previous}"`)
-    console.log(`  + "dev": "${script.managed}"`)
+    console.log(`\n${bold("update package.json")}`)
+    console.log(red(`  - "dev": "${script.previous}"`))
+    console.log(green(`  + "dev": "${script.managed}"`))
   }
   // New hook files are long and all alike. What changes in own files matters.
   const isNewHooks = ({ file, before }: Edit) =>
@@ -170,8 +171,10 @@ function printPlan({ edits, script, ready }: Plan, first: string | null, verbose
   const brief = verbose ? [] : edits.filter(isNewHooks)
   for (const edit of edits) if (!brief.includes(edit)) printDiff(edit)
   if (brief.length === 0) return
-  console.log("\ncreate the hooks of your agents (--dry-run --verbose shows their contents)")
-  for (const { file } of brief) console.log(`  + ${file}`)
+  console.log(
+    `\n${bold("create the hooks of your agents")} ${dim("(--dry-run --verbose shows their contents)")}`,
+  )
+  for (const { file } of brief) console.log(green(`  + ${file}`))
 }
 
 /**
@@ -289,7 +292,9 @@ export async function init(root: string, options: InitOptions): Promise<boolean>
     `  changes ${written.join(" and ")}`
   printPlan(planned, missing ? toInstall : null, options.verbose)
   if (!readManifest(root))
-    console.log("\ncreate .hotpaint, which Git ignores, to remember what `remove` takes back")
+    console.log(
+      `\n${bold("create .hotpaint")}, which Git ignores, to remember what \`remove\` takes back`,
+    )
   if (options.dryRun) {
     console.log("\nDry run. Nothing was changed.")
     return true
@@ -306,8 +311,9 @@ export async function init(root: string, options: InitOptions): Promise<boolean>
   const start = planned.pkg.scripts?.dev ? `with \`${say.dev}\`` : "as usual"
   const top = repositoryOf(root)
   const folder = top ? relative(top, root) : ""
-  console.log(`\nDone. Start your app ${start}${folder ? ` in ${folder}` : ""}.`)
-  console.log(`If a cue does not show up, \`${say.hotpaint} doctor\` tells why.`)
+  const next = `Start your app ${start}${folder ? ` in ${folder}` : ""}.`
+  console.log(`\n${green("Done.")} ${withCode(next)}`)
+  console.log(withCode(`If a cue does not show up, \`${say.hotpaint} doctor\` tells why.`))
   if (planned.disabled)
     console.log(
       "Claude Code hooks are turned off in this project (disableAllHooks), so edits stay unnamed.",
