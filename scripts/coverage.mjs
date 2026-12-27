@@ -1,5 +1,5 @@
 // Lists every HTML element and CSS longhand that Chromium knows and checks each against the
-// real snapshot and diff code. Writes contributing/COVERAGE.md. Run: node scripts/coverage.mjs
+// real snapshot and diff code. Writes docs/COVERAGE.md. Run: node scripts/coverage.mjs
 import { build } from "esbuild"
 import { chromium } from "@playwright/test"
 import { writeFile } from "node:fs/promises"
@@ -395,7 +395,7 @@ const lines = [
   ),
   "",
 ]
-await writeFile(`${root}/contributing/COVERAGE.md`, lines.join("\n"))
+await writeFile(`${root}/docs/COVERAGE.md`, lines.join("\n"))
 console.log(
   `elements ${elements.length}: ` +
     ["always", "media", "text", "box", "page", "excluded", "never"]

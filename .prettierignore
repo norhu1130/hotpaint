@@ -1,8 +1,8 @@
 node_modules
 dist
-evidence
+test-results
 .next
 package-lock.json
-contributing/COVERAGE.md
+docs/COVERAGE.md
 next-env.d.ts
 *.svelte

@@ -23,7 +23,7 @@ const AFFECTS = [
   [/^src\/nuxt\//, ["frameworks"]],
   [/^src\/vite\//, ["vite", "frameworks"]],
   [/^tests\/e2e\/(timing|motion)\.spec\.ts$/, []],
-  [/^(docs|contributing|scripts|evidence|tests\/unit|\.github)\/|\.md$/, []],
+  [/^(docs|scripts|test-results|tests\/unit|\.github)\/|\.md$/, []],
 ]
 
 /** @param {string} file */
@@ -57,7 +57,7 @@ const checks = await Promise.all([
   passes("npx", ["prettier", "--check", "--log-level", "warn", "."]),
   passes("npm", ["run", "--silent", "typecheck"]),
   passes("npm", ["run", "--silent", "lint"]),
-  passes("npx", ["vitest", "run", "--reporter=dot"]),
+  passes("npx", ["vitest", "run", "--dir", "tests/unit", "--reporter=dot"]),
 ])
 if (checks.includes(false)) process.exit(1)
 console.log(`Browser tests: ${specs.length === ALL.length ? "all" : specs.join(", ") || "none"}`)

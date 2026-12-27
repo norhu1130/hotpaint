@@ -12,10 +12,9 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#what-you-see">What you see</a> ·
+  <a href="https://hotpaint.dev">Website</a> ·
+  <a href="https://hotpaint.dev/docs">Docs</a> ·
   <a href="#agents">Agents</a> ·
-  <a href="https://hotpaint.dev/docs/reference/privacy">Privacy</a> ·
   <a href="https://hotpaint.dev/docs/reference/troubleshooting">Troubleshooting</a>
 </p>
 
@@ -48,11 +47,9 @@ Or let your agent set it up. Paste this line into it:
 Read https://hotpaint.dev/setup.md and set up Hotpaint in this project.
 ```
 
-It looks at the project, asks what it cannot know, shows what will change, and waits for your yes. [What the agent reads](https://hotpaint.dev/setup.md)
+Hotpaint shows every change to your files before it makes one, and `npx hotpaint remove` undoes them.
 
-Works with **Next.js**, **Nuxt**, **SvelteKit**, **React Router**, and **React, Vue, Svelte, Solid and Preact** with Vite.
-
-`init` shows every change before it makes one. `npm exec -- hotpaint remove` takes them out again. [What `init` does](https://hotpaint.dev/docs/reference/installation)
+Works with **Next.js**, **Nuxt**, **SvelteKit**, **React Router**, and **React, Vue, Svelte, Solid and Preact** with Vite. [Quickstart](https://hotpaint.dev/docs/quickstart)
 
 ## What you see
 
@@ -72,7 +69,7 @@ The cursor replays changes that your agent has already made. It does not show wh
 npx hotpaint review main --pages /,/pricing
 ```
 
-This runs your app as it was on `main` next to how it is now, compares the pages, and writes a report: an animation that turns the old version into the new one, a numbered list of the changes, and both pictures. It works with two running addresses as well, whatever they are built with. [How to review](https://hotpaint.dev/docs/guides/review), also [in every pull request](https://hotpaint.dev/docs/guides/pull-requests)
+You get an animation that turns the old version into the new one, a list of the changes, and pictures of both. [Review a branch](https://hotpaint.dev/docs/guides/review) or [every pull request](https://hotpaint.dev/docs/guides/pull-requests)
 
 ## Agents
 
@@ -89,20 +86,15 @@ This runs your app as it was on `main` next to how it is now, compares the pages
 
 Everything stays on your machine. There is no telemetry, and production builds contain no Hotpaint code. [What Hotpaint reads and keeps](https://hotpaint.dev/docs/reference/privacy)
 
-## Good to know
+## Requirements
 
-- Hotpaint needs Next.js 15.3 to 16, Nuxt 4, or Vite 6 to 8. It is tested on macOS and Linux, not yet on Windows.
-- It tells whose edit it is by time. If you save a file while your agent is working, your change can carry the agent's name.
-- It stays off in browsers that a program controls, so an agent that checks its work on a screenshot sees the finished page.
-- It animates what is in view. When it cannot tell what changed, you get a plain outline or nothing.
-
-[All known limits](https://hotpaint.dev/docs/reference/limits)
+Next.js 15.3 to 16, Nuxt 4, or Vite 6 to 8, on macOS or Linux. Windows is not tested yet. [Tested versions and known limits](https://hotpaint.dev/docs/reference/limits)
 
 ## Something not working?
 
 Run `npx hotpaint doctor` with the dev server running, or see [Troubleshooting](https://hotpaint.dev/docs/reference/troubleshooting).
 
-To work on Hotpaint itself, see [Contributing](CONTRIBUTING.md).
+To work on Hotpaint itself, see [Contributing](.github/CONTRIBUTING.md).
 
 ## License
 

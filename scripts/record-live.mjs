@@ -23,38 +23,38 @@ const log = join(work, "hooks.jsonl")
 
 /** Requests the way a person types them. The tools are Claude's choice. */
 const TASKS = [
-  { id: "heading", route: "/", target: "h1", prompt: "히어로 제목을 '더 빠르게 만들기'로 바꿔줘" },
+  { id: "heading", route: "/", target: "h1", prompt: "change the hero heading to 'Ship it today'" },
   {
     id: "button",
     route: "/",
     target: "button",
-    prompt: "히어로 버튼을 오른쪽으로 정렬하고 배경을 파란색으로 바꿔줘",
+    prompt: "align the hero button to the right and make its background blue",
   },
   {
     id: "sed",
     route: "/",
     target: "button",
     prompt:
-      "sed 명령으로 app/Hero.tsx 의 버튼 문구 Get started 를 '시작하기'로 바꾸고, 끝나면 npx tsc --noEmit 도 돌려줘",
+      "use sed to change the button text Get started in app/Hero.tsx to 'Start now', then run npx tsc --noEmit",
   },
   {
     id: "redesign",
     route: "/",
     target: "h1",
     prompt:
-      "첫 화면 히어로 섹션을 베이커리 홈페이지처럼 다시 디자인해줘. 문구도 한국어로 새로 써줘",
+      "redesign the hero section of the first page like the home page of a bakery, with new words",
   },
   {
     id: "spacing",
     route: "/recipes",
     target: "#card",
-    prompt: "/recipes 페이지에서 카드(#card)를 더 크게 하고 모서리를 둥글게 해줘",
+    prompt: "make the card (#card) on /recipes bigger and round its corners",
   },
   {
     id: "css",
     route: "/styles",
     target: "main *",
-    prompt: "/styles 페이지의 CSS 모듈에서 카드 색을 초록 계열로 바꿔줘",
+    prompt: "change the card color to a green in the CSS module of the /styles page",
   },
 ]
 /** Edits that push other elements. `follow` is one of those, which has to make room. Check only. */
@@ -64,28 +64,28 @@ const PUSHING = [
     route: "/list",
     follow: "li:last-child p",
     prompt:
-      "/list 페이지 목록에서 Rye 항목 바로 앞에 'Wheat' 항목을 같은 모양으로 추가해줘. 설명은 'Wheat at 9 pm'으로",
+      "in the list on /list, add a 'Wheat' item of the same shape right before Rye, described as 'Wheat at 9 pm'",
   },
   {
     id: "panel",
     route: "/live",
     follow: "#after",
     prompt:
-      "/live 페이지의 #panel 상자 안 두 문단 사이에 'New in the panel' 이라는 문단을 하나 추가해줘",
+      "on /live, add a paragraph 'New in the panel' between the two paragraphs in the #panel box",
   },
   {
     id: "mixed",
     route: "/live",
     follow: "#after",
     prompt:
-      "/live 페이지 #mixed 문단에서 굵은 글자 뒤의 'plain end.' 를 'plain end with quite a few more words than it had.' 로 바꿔줘",
+      "in the #mixed paragraph on /live, change 'plain end.' after the bold words to 'plain end with quite a few more words than it had.'",
   },
   {
     id: "several",
     route: "/live",
     follow: "#after",
     prompt:
-      "/live 페이지에서 #below 문단 위에 'Brand new line' 문단을 추가하고, #panel 안 첫 문단 글자색을 빨간색으로 바꿔줘. 파일은 한 번에 고쳐줘",
+      "on /live, add a paragraph 'Brand new line' above #below and make the first paragraph in #panel red, in one edit of the file",
   },
 ]
 const check = process.argv.includes("--check")
@@ -273,7 +273,7 @@ const claude = spawnSync("claude", ["--version"], { encoding: "utf8" }).stdout.t
 writeFileSync(
   join(
     repo,
-    `evidence/live-${[check ? (hidden ? "hidden" : "check") : "record", ...wanted].join("-")}.json`,
+    `test-results/live-${[check ? (hidden ? "hidden" : "check") : "record", ...wanted].join("-")}.json`,
   ),
   `${JSON.stringify({ claude, summary }, null, 2)}\n`,
 )

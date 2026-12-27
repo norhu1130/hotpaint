@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
   # By hand and for a release it runs on macOS too, where a minute of a private repository counts ten.
   workflow_dispatch:
@@ -110,6 +110,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-${{ matrix.os }}-${{ matrix.shard }}
-          path: evidence/test-results
+          path: test-results/browser
           include-hidden-files: true
           retention-days: 7

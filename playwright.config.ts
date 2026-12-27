@@ -14,7 +14,7 @@ const gpu =
 
 export default defineConfig({
   testDir: "tests/e2e",
-  outputDir: "evidence/test-results",
+  outputDir: "test-results/browser",
   globalSetup: "./tests/e2e/setup.ts",
   timeout: 60_000,
   expect: { timeout: 8000 },
@@ -25,7 +25,7 @@ export default defineConfig({
   // There a dev server can need more than the 3.5 seconds in which a change counts as that of an
   // edit. What passes only the second time is reported as flaky.
   retries: process.env.CI ? 1 : 0,
-  reporter: [["list"], ["json", { outputFile: "evidence/e2e-results.json" }]],
+  reporter: [["list"], ["json", { outputFile: "test-results/e2e-results.json" }]],
   projects: [
     { name: "chromium", testIgnore: /timing|motion/ },
     // Timing samples are only meaningful without other work on the machine.

@@ -43,7 +43,7 @@ if (unknown.length > 0) {
 }
 const waiting = RUNS.filter(({ name }) => names.length === 0 || names.includes(name))
 const root = resolve(import.meta.dirname, "..")
-const results = join(root, "evidence/test-all")
+const results = join(root, "test-results/all")
 // Short, as the path of a socket on macOS has at most 104 characters. Nuxt opens one in there.
 const temporary = mkdtempSync(join(tmpdir(), "hp-"))
 // Also when packing fails or a run is stopped.

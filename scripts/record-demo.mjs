@@ -114,8 +114,8 @@ try {
     ({ file, at }, i) => `file '${file}'\nduration ${((shots[i + 1]?.at ?? end) - at).toFixed(4)}`,
   )
   writeFileSync(join(work, "frames.txt"), `${list.join("\n")}\nfile '${shots.at(-1).file}'\n`)
-  mkdirSync(join(repo, "evidence"), { recursive: true })
-  const gif = join(repo, "evidence/demo-saas.gif")
+  mkdirSync(join(repo, "test-results"), { recursive: true })
+  const gif = join(repo, "test-results/demo-saas.gif")
   const filter = `fps=20,scale=${scene.width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=160[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`
   const input = ["-f", "concat", "-safe", "0", "-i", join(work, "frames.txt")]
   sh("ffmpeg", ["-v", "error", "-y", ...input, "-filter_complex", filter, gif], repo)

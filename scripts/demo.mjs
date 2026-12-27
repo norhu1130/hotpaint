@@ -26,17 +26,17 @@ const RYE = "        <li>\n          <h2>Rye</h2>"
 const STEPS = [
   {
     id: "text",
-    label: "글자",
+    label: "Text",
     route: "/",
     file: HERO,
     a: "Build faster",
     b: "Build something amazing",
   },
-  { id: "move", label: "이동", route: "/", file: HERO, a: "flex-start", b: "flex-end" },
-  { id: "color", label: "색", route: "/", file: HERO, a: "#171717", b: "#4F46E5" },
+  { id: "move", label: "Move", route: "/", file: HERO, a: "flex-start", b: "flex-end" },
+  { id: "color", label: "Color", route: "/", file: HERO, a: "#171717", b: "#4F46E5" },
   {
     id: "border",
-    label: "테두리",
+    label: "Border",
     route: "/recipes",
     file: PAGE,
     a: "2px solid #171717",
@@ -44,7 +44,7 @@ const STEPS = [
   },
   {
     id: "gradient",
-    label: "그라데이션",
+    label: "Gradient",
     route: "/recipes",
     file: PAGE,
     a: "width: 240, height: 40 }}",
@@ -52,7 +52,7 @@ const STEPS = [
   },
   {
     id: "italic",
-    label: "기울임",
+    label: "Italic",
     route: "/recipes",
     file: PAGE,
     a: "style={{ width: 240 }}>Plain words",
@@ -60,7 +60,7 @@ const STEPS = [
   },
   {
     id: "padding",
-    label: "여백",
+    label: "Padding",
     route: "/recipes",
     file: PAGE,
     a: 'padding: 8, background: "#eeeeee", width: 240',
@@ -68,7 +68,7 @@ const STEPS = [
   },
   {
     id: "rotate",
-    label: "회전",
+    label: "Rotate",
     route: "/recipes",
     file: PAGE,
     a: 'style={{ width: 120, background: "#eeeeee" }}>Turned',
@@ -76,7 +76,7 @@ const STEPS = [
   },
   {
     id: "reflow",
-    label: "재배치",
+    label: "Rearrange",
     route: "/recipes",
     file: PAGE,
     a: 'justifyContent: "flex-start"',
@@ -84,7 +84,7 @@ const STEPS = [
   },
   {
     id: "mark",
-    label: "강조 글자",
+    label: "Emphasis",
     route: "/recipes",
     file: PAGE,
     a: "Marked words",
@@ -93,7 +93,7 @@ const STEPS = [
   { id: "svg", label: "SVG", route: "/recipes", file: PAGE, a: 'r="10"', b: 'r="18"' },
   {
     id: "page",
-    label: "페이지 배경",
+    label: "Page background",
     route: "/recipes",
     file: "app/layout.tsx",
     a: "<body>",
@@ -101,7 +101,7 @@ const STEPS = [
   },
   {
     id: "card",
-    label: "카드 이동",
+    label: "Move a card",
     route: "/live",
     file: LIVE,
     a: '"flex-start"',
@@ -109,7 +109,7 @@ const STEPS = [
   },
   {
     id: "tint",
-    label: "카드 색",
+    label: "Card color",
     route: "/live",
     file: LIVE,
     a: 'background: "#eeeeee", padding: 12',
@@ -117,16 +117,16 @@ const STEPS = [
   },
   {
     id: "size",
-    label: "크기",
+    label: "Size",
     route: "/live",
     file: LIVE,
     a: "width: 200, height: 40",
     b: "width: 320, height: 40",
   },
-  { id: "gap", label: "간격", route: "/live", file: LIVE, a: "gap: 8,", b: "gap: 32," },
+  { id: "gap", label: "Gap", route: "/live", file: LIVE, a: "gap: 8,", b: "gap: 32," },
   {
     id: "long",
-    label: "여러 줄 글자",
+    label: "Several lines",
     route: "/live",
     file: LIVE,
     a: "take two lines in a narrow column.",
@@ -134,7 +134,7 @@ const STEPS = [
   },
   {
     id: "appear",
-    label: "추가·제거",
+    label: "Add and remove",
     route: "/live",
     file: LIVE,
     a: "{/* slot */}",
@@ -142,7 +142,7 @@ const STEPS = [
   },
   {
     id: "panel",
-    label: "상자에 추가",
+    label: "Add to a box",
     route: "/live",
     file: LIVE,
     a: "{/* panel slot */}",
@@ -150,7 +150,7 @@ const STEPS = [
   },
   {
     id: "mixed",
-    label: "굵은 글자 옆",
+    label: "Next to bold text",
     route: "/live",
     file: LIVE,
     a: "plain end.",
@@ -158,7 +158,7 @@ const STEPS = [
   },
   {
     id: "several",
-    label: "여러 곳 한 번에",
+    label: "Several places",
     route: "/live",
     file: LIVE,
     a: '      <p key="mixed" id="mixed" style={{ width: 260 }}>',
@@ -166,7 +166,7 @@ const STEPS = [
   },
   {
     id: "list",
-    label: "키 없는 목록",
+    label: "List without keys",
     route: "/list",
     file: LIST,
     a: RYE,
@@ -215,14 +215,14 @@ const page = `<!doctype html><meta charset="utf-8"><title>Hotpaint demo</title>
   iframe { width: 100%; height: 100%; border: 0; }
 </style>
 <header>
-  <p>버튼을 누르면 실제 소스 파일을 고치고, 아래 화면에 Hotpaint 표시가 재생됩니다. 다시 누르면 원래대로 돌아갑니다. 에이전트 없이 도는 시연용이며 편집과 훅 이벤트는 스크립트가 만듭니다.</p>
+  <p>Each button edits a real source file, and Hotpaint shows the edit in the page below. Press it again to take the edit back. No agent runs here: a script makes the edits and the events of the hooks.</p>
   <nav>
-    <select aria-label="에이전트">${Object.entries(AGENTS)
+    <select aria-label="Agent">${Object.entries(AGENTS)
       .map(([id, name]) => `<option value="${id}">${name}</option>`)
       .join("")}</select>
-    <button class="all" data-id="all">전부 차례로</button>
-    <button data-id="reset">처음 상태로</button>
-    <button data-id="later" title="누른 뒤 5초 안에 다른 탭으로 갔다가 돌아오세요">자리 비우기 (5초 뒤 수정)</button>
+    <button class="all" data-id="all">Play all</button>
+    <button data-id="reset">Reset</button>
+    <button data-id="later" title="Press it, go to another tab within 5 seconds, and come back">Look away (edits in 5 s)</button>
     ${STEPS.map((step) => `<button data-id="${step.id}" data-route="${step.route}">${step.label}</button>`).join("")}
   </nav>
 </header>
@@ -258,7 +258,7 @@ const page = `<!doctype html><meta charset="utf-8"><title>Hotpaint demo</title>
         const label = button.textContent
         await open(missed[0])
         for (let left = 5; left > 0; left--) {
-          button.textContent = "다른 탭으로 가세요: " + left
+          button.textContent = "Go to another tab: " + left
           await wait(1000)
         }
         button.textContent = label

@@ -18,7 +18,7 @@
     "visual-diff",
     "devtools"
   ],
-  "homepage": "https://github.com/norhu1130/hotpaint#readme",
+  "homepage": "https://hotpaint.dev",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/norhu1130/hotpaint.git"
@@ -57,18 +57,22 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json",
+    "typecheck": "tsc --noEmit && tsc -p scripts/tsconfig.check.json",
     "lint": "oxlint",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run",
+    "test": "vitest run --dir tests/unit",
     "test:e2e": "playwright test",
-    "test:quick": "vitest run && playwright test scenarios.spec live.spec paint.spec missed.spec random.spec --project=chromium",
+    "test:quick": "npm test && playwright test scenarios.spec live.spec paint.spec missed.spec random.spec --project=chromium",
     "test:commit": "node scripts/test-commit.mjs",
     "test:all": "node scripts/test-all.mjs",
     "test:chrome": "node scripts/chrome.mjs",
     "demo": "node scripts/demo.mjs",
     "prepack": "npm run build"
+  },
+  "prettier": {
+    "semi": false,
+    "printWidth": 100
   },
   "devDependencies": {
     "@clack/prompts": "^1.9.0",

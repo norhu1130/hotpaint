@@ -1,6 +1,6 @@
 {
   // Tools for development, in plain JavaScript. Names and arguments are checked, not every null.
-  "extends": "./tsconfig.json",
+  "extends": "../tsconfig.json",
   "compilerOptions": { "strict": false },
-  "include": ["scripts"]
+  "include": ["."]
 }
