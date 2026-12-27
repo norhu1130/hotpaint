@@ -1,4 +1,7 @@
+import { availableParallelism } from "node:os"
 import { defineConfig } from "@playwright/test"
+
+const browser = process.env.HOTPAINT_BROWSER
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -7,8 +10,9 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 8000 },
   fullyParallel: true,
-  // Every worker runs its own Next.js dev server. The machines of GitHub are small.
-  workers: process.env.CI ? 2 : 3,
+  // Most workers run a dev server of their own and wait a lot. The machines of GitHub are small,
+  // and with nine of WebKit the hooks come too late.
+  workers: process.env.CI ? 2 : Math.min(browser === "webkit" ? 5 : 9, availableParallelism() + 1),
   // There a dev server can need more than the 3.5 seconds in which a change counts as that of an
   // edit. What passes only the second time is reported as flaky.
   retries: process.env.CI ? 1 : 0,
@@ -21,8 +25,8 @@ export default defineConfig({
   use: {
     viewport: { width: 1280, height: 800 },
     trace: "retain-on-failure",
-    ...(process.env.HOTPAINT_BROWSER === "webkit"
-      ? { browserName: "webkit" as const }
-      : { channel: process.env.HOTPAINT_BROWSER }),
+    ...(browser === "webkit" || browser === "firefox"
+      ? { browserName: browser }
+      : { channel: browser }),
   },
 })

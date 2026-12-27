@@ -3,12 +3,13 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs"
 import { createRequire } from "node:module"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 /** A condition the user can act on. Printed without a stack trace. */
 export class UserError extends Error {}
@@ -66,19 +67,58 @@ export function findPackage(
   }
 }
 
-/** Plain flags only. Anything a shell would interpret is refused. */
-const SAFE_TOKEN = /^[\w@%+=:,./-]+$/
+const WRAPPER = "hotpaint dev -- "
 
-/** Returns the arguments after `next dev`, or null when the script is not a simple one. */
-export function parseNextDev(script: string): string[] | null {
-  const tokens = script.trim().split(/\s+/)
-  if (tokens[0] !== "next" || tokens[1] !== "dev") return null
-  return tokens.every((token) => SAFE_TOKEN.test(token)) ? tokens.slice(2) : null
+/** Where a command can begin: first, behind another one, in quotes or behind `--`. */
+const BEGIN = /(?:^|&&|\|\||[;&|(]|(?:^|\s)(?:--\s|["']))\s*/
+/** What can stand between that place and the command: settings, with or without a program for them. */
+const BEFORE = new RegExp(
+  `${BEGIN.source}(?:npx\\s+|(?:cross-env\\s+)?(?:\\w+=(?:"[^"]*"|'[^']*'|[^\\s"'&|;()]*)\\s+)*)$`,
+)
+
+type NextDev = {
+  /** The script without and with Hotpaint. */
+  plain: string
+  managed: string
+  isManaged: boolean
+  /** What stands behind `next dev`, up to the end of that command. */
+  args: string[]
 }
 
-/** The folders on the way to a file inside of the project, the deepest first. */
+/** The one place in a script that starts Next.js, or null when that is not clear. */
+export function findNextDev(script: string): NextDev | null {
+  const [found, second] = script.matchAll(/(hotpaint dev -- )?\bnext\s+dev(?![\w:./-])/g)
+  if (!found || second) return null
+  const before = script.slice(0, found.index)
+  // In another folder there is another app.
+  if (!BEFORE.test(before) || /(?:^|[\s;&|("'])(?:cd|pushd)\s/.test(before)) return null
+  const isManaged = found[1] !== undefined
+  const next = script.slice(found.index + (found[1]?.length ?? 0))
+  const rest = /^next\s+dev([^&|;"')]*)/.exec(next)![1]!
+  return {
+    plain: before + next,
+    managed: before + WRAPPER + next,
+    isManaged,
+    // Where the output goes is not an argument.
+    args: rest
+      .replace(/(\s\d)?[<>]+\s*\S*/g, " ")
+      .split(/\s+/)
+      .filter(Boolean),
+  }
+}
+
+export function removeIfEmpty(folder: string) {
+  try {
+    if (existsSync(folder)) rmdirSync(folder)
+  } catch {
+    // Not empty: it belongs to the user now.
+  }
+}
+
+/** The folders on the way to a file, the deepest first. The one it starts from is left out. */
 export function parentsOf(file: string): string[] {
   const folders: string[] = []
-  for (let folder = dirname(file); folder !== "."; folder = dirname(folder)) folders.push(folder)
+  for (let folder = dirname(file); !/^\.{1,2}$/.test(basename(folder)); folder = dirname(folder))
+    folders.push(folder)
   return folders
 }

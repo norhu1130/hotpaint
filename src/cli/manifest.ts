@@ -19,6 +19,8 @@ export type Manifest = {
   client?: { file: string; created: boolean }
   /** By agent: what was made for its hooks. */
   agents?: Record<string, HookRecord>
+  /** The same for the hooks at the top of the repository. */
+  above?: Record<string, HookRecord>
   dependency?: { spec: string }
 }
 

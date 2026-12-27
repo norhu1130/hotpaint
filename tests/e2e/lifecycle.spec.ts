@@ -77,7 +77,13 @@ function addUserConfig() {
 
 test("G2 setup is repeatable and removal restores a clean project", () => {
   const before = state()
-  expect(init("--dry-run").output).toContain("Nothing was changed")
+  const dry = init("--dry-run").output
+  expect(dry).toContain("Nothing was changed")
+  expect(dry).toContain("changes package.json and package-lock.json")
+  expect(dry).toContain("+ .claude/settings.local.json")
+  expect(dry).toContain("create .hotpaint")
+  expect(dry).not.toContain("hotpaint/hook")
+  expect(init("--dry-run", "--verbose").output).toContain("hotpaint/hook")
   expect(state()).toEqual(before)
   // Agents can be added later.
   expect(init("--agents", "claude").status).toBe(0)
@@ -188,7 +194,7 @@ test("G2 files of other agents that cannot be merged are left alone", () => {
 
 test("G2 unsupported projects are refused before any write", () => {
   const original = read("package.json")
-  for (const script of ["next dev && echo hi", "PORT=4000 next dev", "concurrently next"]) {
+  for (const script of ["next dev & next dev -p 1", "cd web && next dev", "concurrently next"]) {
     writeFileSync(path("package.json"), original.replace('"next dev"', JSON.stringify(script)))
     const before = state()
     const result = init()
@@ -275,6 +281,28 @@ test("G2 npm run dev forwards flags, follows port fallback and shuts down cleanl
   const recovered = await hotpaintDev(dir)
   expect(await recovered.stop("SIGTERM")).not.toBeNull()
   expect(existsSync(discoveryPath(dir))).toBe(false)
+})
+
+test("G2 a dev script that does more than start Next.js", async ({ page }) => {
+  const original = read("package.json")
+  const own = `node -e 0 && NODE_OPTIONS='--no-warnings' next dev | cat`
+  writeFileSync(path("package.json"), original.replace('"next dev"', JSON.stringify(own)))
+  expect(init().status).toBe(0)
+  expect(JSON.parse(read("package.json")).scripts.dev).toBe(
+    "node -e 0 && NODE_OPTIONS='--no-warnings' hotpaint dev -- next dev | cat",
+  )
+  const server = await serve(dir, "npm", ["run", "dev"])
+  try {
+    await page.goto(server.url)
+    await expect(page.locator("hotpaint-overlay .chip")).toHaveText("Hotpaint · Connected")
+  } finally {
+    await server.stop()
+  }
+  await expect.poll(() => existsSync(discoveryPath(dir))).toBe(false)
+  // Also without the record of what was changed, as in another clone.
+  rmSync(path(".hotpaint"), { recursive: true, force: true })
+  expect(remove().status).toBe(0)
+  expect(JSON.parse(read("package.json")).scripts.dev).toBe(own)
 })
 
 test("G2 a JavaScript project with src/app is supported", async ({ page }) => {
@@ -436,5 +464,22 @@ test("G2 doctor finds what is broken and changes nothing", () => {
   expect(output).toContain("Codex: hooks are gone")
   expect(output).toContain("disableAllHooks")
   expect(output).toContain("3 things to fix")
+  expect(state()).toEqual(before)
+})
+
+test("G2 help is there after a command too, and changes nothing", () => {
+  const before = state()
+  for (const args of [["--help"], ["init", "--help"], ["review", "-h"], ["run", "--help"]]) {
+    const { status, output } = run(dir, "npm", [
+      "exec",
+      "--package",
+      TARBALL,
+      "--",
+      "hotpaint",
+      ...args,
+    ])
+    expect(status, output).toBe(0)
+    expect(output).toContain("hotpaint init [--yes]")
+  }
   expect(state()).toEqual(before)
 })

@@ -1,5 +1,5 @@
 import { applyEdits, modify, parse, parseTree, type ParseError } from "jsonc-parser"
-import { CLAUDE, type Target } from "./agents"
+import { CLAUDE, sameButApps, type Target } from "./agents"
 
 /** Text fragments Hotpaint owns inside user files, plus the edits that add and remove them. */
 
@@ -85,10 +85,11 @@ type Entries = Extract<Target, { kind: "entries" }>
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const isOwn = (target: Entries, event: string, entry: unknown) => same(entry, target.events[event])
-/** What earlier versions wrote. Still Hotpaint's own, so an upgrade replaces it. */
+/** What earlier versions wrote, or `init` in another app. Still Hotpaint's own, so it is replaced. */
 const wasOwn = (target: Entries, event: string, entry: unknown) =>
   !isOwn(target, event, entry) &&
-  (target.former?.(event) ?? []).some((former) => same(former, entry))
+  (sameButApps(JSON.stringify(entry) ?? "", JSON.stringify(target.events[event])) ||
+    (target.former?.(event) ?? []).some((former) => same(former, entry)))
 const mentions = (entry: unknown) =>
   /hotpaint\/(dist\/hook\.cjs|hook\b)/.test(JSON.stringify(entry) ?? "")
 
@@ -137,7 +138,8 @@ export function addHooks(text: string, target: Entries = CLAUDE): HookPlan {
 
 /** The file with Hotpaint's hooks in it, or null when that cannot be done safely. */
 export function hookFile(target: Target, text: string | null): string | null {
-  if (target.kind === "file") return text === null || text === target.text ? target.text : null
+  if (target.kind === "file")
+    return !text?.trim() || sameButApps(text, target.text) ? target.text : null
   if (text !== null && text.trim() !== "" && !parseSettings(text)) return null
   const hooks = addHooks(text ?? "", target)
   return hooks.conflict ? null : hooks.text
@@ -151,7 +153,7 @@ export function hookState(target: Target, text: string | null): HookState {
   const after = hookFile(target, text)
   if (after === text) return "ready"
   if (after === null) return "conflict"
-  const own = target.kind === "entries" && removeHooks(text, [], target).state !== "absent"
+  const own = target.kind === "file" || removeHooks(text, [], target).state !== "absent"
   return own ? "outdated" : "missing"
 }
 

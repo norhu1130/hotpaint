@@ -1,8 +1,10 @@
 import { fingerprint, textToken, wordToken } from "../shared/protocol"
-import type { Registry } from "./snapshot"
+import { ownText, type Registry } from "./snapshot"
 import type { Frame, TargetChange } from "./types"
 
 const MAX_EVIDENCE = 500
+/** Of how many elements in a new one the words are read. */
+const MAX_INSIDE = 200
 /** How long the earlier value of a rewritten text node is kept. */
 const OLD_TEXT = 5000
 
@@ -71,6 +73,9 @@ export class Witnesses {
       evidence.set(uid, known)
     }
     const nodes = changes.map((change) => [change.uid, this.registry.node(change.uid)] as const)
+    for (const [index, [uid, node]] of nodes.entries())
+      if (node && changes[index]!.actions.some(({ kind }) => kind === "appear"))
+        add(uid, this.contentsOf(node))
     for (const { element, at, tokens } of this.rewrites) {
       if (at < since) continue
       const own = this.followed(element, frame)
@@ -85,6 +90,16 @@ export class Witnesses {
       if (around) add(around, tokens)
     }
     return evidence
+  }
+
+  /** The words in a new element, or its class names when it has no words. */
+  private contentsOf(element: Element): Set<string> {
+    if (this.salt === "") return new Set()
+    const all = [element, ...element.querySelectorAll("*")].slice(0, MAX_INSIDE)
+    const texts = all.map((inner) => ownText(inner)).filter((text) => text !== "")
+    if (texts.length > 0) return new Set(texts.map((text) => this.tokenOf(text)))
+    const names = all.flatMap((inner) => [...wordsOf(inner.getAttribute("class"))])
+    return new Set(names.map((name) => fingerprint(this.salt, wordToken(name))))
   }
 
   private followed(element: Element, frame: Frame): string | undefined {

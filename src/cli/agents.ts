@@ -40,21 +40,27 @@ export const HOOK_EVENTS = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "
 
 /**
  * Finds the package from the folder in which the agent works, also when a workspace has it in
- * a folder further up. Without it, as before the install, the hook does nothing.
+ * a folder further up. At the top of a repository, where it may not be installed, it is looked
+ * up from the apps below. Without it, as before the install, the hook does nothing.
  */
-const command = (id: string, from = "process.cwd()") =>
-  `node -e "try{require(require.resolve('hotpaint/hook',{paths:[${from}]}))}catch{}" ${id}`
+const command = (id: string, apps: string[], from = "process.cwd()") => {
+  const paths =
+    apps.length === 0
+      ? `[${from}]`
+      : `[${apps.map((app) => `'${app}'`).join()}].map(app=>(${from})+'/'+app)`
+  return `node -e "try{require(require.resolve('hotpaint/hook',{paths:${paths}}))}catch{}" ${id}`
+}
 
 const FORMER_COMMAND = 'node "$CLAUDE_PROJECT_DIR/node_modules/hotpaint/dist/hook.cjs"'
 
-export const hookEntry = (event: string) => ({
+export const hookEntry = (event: string, apps: string[] = []) => ({
   // The end of a turn is not about a tool and takes no matcher.
   ...(event === "Stop" ? {} : { matcher: HOOK_MATCHER }),
   hooks: [
     {
       type: "command",
       // Hooks run in the current folder of the session, which can change.
-      command: command("claude", "process.env.CLAUDE_PROJECT_DIR||process.cwd()"),
+      command: command("claude", apps, "process.env.CLAUDE_PROJECT_DIR||process.cwd()"),
       // The beginning of a tool is waited for, so that the bridge knows whose a file change
       // is before the page shows it. That costs the tool a few hundredths of a second.
       ...(event === "PreToolUse" ? {} : { async: true }),
@@ -77,56 +83,71 @@ const formerEntries = (event: string) => {
 const each = <T>(events: string[], entry: T) =>
   Object.fromEntries(events.map((event) => [event, entry]))
 /** The nested form that most agents took over from Claude Code. */
-const nested = (id: string, extra: Entry) => ({
-  hooks: [{ type: "command", command: command(id), ...extra }],
+const nested = (id: string, apps: string[], extra: Entry) => ({
+  hooks: [{ type: "command", command: command(id, apps), ...extra }],
 })
 
 /** For OpenCode, which loads plugins and has no hook commands. */
-const PLUGIN = `// Added by Hotpaint. Tells the running app which file changes are made by OpenCode.
+const pluginFor = (
+  apps: string[],
+) => `// Added by Hotpaint. Tells the running app which file changes are made by OpenCode.
 import { createRequire } from "node:module"
 
 let plugin = { id: "hotpaint", setup() {}, server: async () => ({}) }
-try {
+${
+  apps.length === 0
+    ? `try {
   plugin = createRequire(import.meta.url)("hotpaint/opencode")
 } catch {
   // Not installed yet. OpenCode works as before.
+}`
+    : `for (const app of [${apps.map((app) => `'${app}'`).join()}])
+  try {
+    plugin = createRequire(new URL("../../" + app + "/package.json", import.meta.url))("hotpaint/opencode")
+    break
+  } catch {
+    // Not installed there. Without any, OpenCode works as before.
+  }`
 }
 export default plugin
 `
 
-const COPILOT = `${JSON.stringify(
-  {
-    version: 1,
-    // A list for each event. Copilot skips the whole file, without a word, when one is not.
-    hooks: each(
-      ["PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"],
-      [
-        {
-          type: "command",
-          // Copilot refuses the tool when a hook fails, so this one never does.
-          bash: `${command("copilot")} || true`,
-          powershell: `${command("copilot")}; exit 0`,
-          timeoutSec: 5,
-        },
-      ],
-    ),
-  },
-  null,
-  2,
-)}\n`
+const copilotFor = (apps: string[]) =>
+  `${JSON.stringify(
+    {
+      version: 1,
+      // A list for each event. Copilot skips the whole file, without a word, when one is not.
+      hooks: each(
+        ["PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"],
+        [
+          {
+            type: "command",
+            // Copilot refuses the tool when a hook fails, so this one never does.
+            bash: `${command("copilot", apps)} || true`,
+            powershell: `${command("copilot", apps)}; exit 0`,
+            timeoutSec: 5,
+          },
+        ],
+      ),
+    },
+    null,
+    2,
+  )}\n`
 
-export const CLAUDE = {
-  id: "claude",
-  file: ".claude/settings.local.json",
-  home: [".claude"],
-  kind: "entries",
-  container: "hooks",
-  events: Object.fromEntries(HOOK_EVENTS.map((event) => [event, hookEntry(event)])),
-  former: formerEntries,
-} satisfies Target
+const claudeFor = (apps: string[]) =>
+  ({
+    id: "claude",
+    file: ".claude/settings.local.json",
+    home: [".claude"],
+    kind: "entries",
+    container: "hooks",
+    events: Object.fromEntries(HOOK_EVENTS.map((event) => [event, hookEntry(event, apps)])),
+    former: formerEntries,
+  }) satisfies Target
 
-export const TARGETS: Target[] = [
-  CLAUDE,
+/** The agents, with hooks that look for the package in these folders, or in their own. */
+export const targetsFor = (apps: string[]): Target[] => [
+  claudeFor(apps),
   {
     id: "codex",
     file: ".codex/hooks.json",
@@ -134,7 +155,7 @@ export const TARGETS: Target[] = [
     home: [".codex"],
     kind: "entries",
     container: "hooks",
-    events: each(["PreToolUse", "PostToolUse", "Stop"], nested("codex", { timeout: 5 })),
+    events: each(["PreToolUse", "PostToolUse", "Stop"], nested("codex", apps, { timeout: 5 })),
   },
   {
     id: "cursor",
@@ -144,7 +165,7 @@ export const TARGETS: Target[] = [
     kind: "entries",
     container: "hooks",
     events: each(["preToolUse", "postToolUse", "postToolUseFailure", "stop"], {
-      command: command("cursor"),
+      command: command("cursor", apps),
       timeout: 5,
     }),
     required: { version: 1 },
@@ -158,7 +179,7 @@ export const TARGETS: Target[] = [
     container: "hooks",
     events: each(
       ["BeforeTool", "AfterTool", "AfterAgent"],
-      nested("gemini", { name: "hotpaint", timeout: 5000 }),
+      nested("gemini", apps, { name: "hotpaint", timeout: 5000 }),
     ),
   },
   {
@@ -170,10 +191,10 @@ export const TARGETS: Target[] = [
     events: {
       ...each(["PreToolUse", "PostToolUse"], {
         matcher: "*",
-        ...nested("antigravity", { timeout: 5 }),
+        ...nested("antigravity", apps, { timeout: 5 }),
       }),
       // Events that are not about a tool take the command directly.
-      Stop: { type: "command", command: command("antigravity"), timeout: 5 },
+      Stop: { type: "command", command: command("antigravity", apps), timeout: 5 },
     },
   },
   {
@@ -182,7 +203,7 @@ export const TARGETS: Target[] = [
     note: "Copilot runs hooks of a repository only in a folder that you trust.",
     home: [".copilot"],
     kind: "file",
-    text: COPILOT,
+    text: copilotFor(apps),
   },
   {
     id: "devin",
@@ -191,16 +212,39 @@ export const TARGETS: Target[] = [
     home: [".devin", ".config/devin", ".windsurf", ".codeium/windsurf"],
     kind: "entries",
     container: null,
-    events: each(["PreToolUse", "PostToolUse", "Stop"], nested("devin", { timeout: 5 })),
+    events: each(["PreToolUse", "PostToolUse", "Stop"], nested("devin", apps, { timeout: 5 })),
   },
   {
     id: "opencode",
     file: ".opencode/plugins/hotpaint.js",
     home: [".config/opencode", ".opencode"],
     kind: "file",
-    text: PLUGIN,
+    text: pluginFor(apps),
   },
 ]
+
+export const CLAUDE = claudeFor([])
+export const TARGETS = targetsFor([])
+
+/** The list of apps in the hooks at the top of a repository. */
+const APPS = /\[('[^'\]]+'(?:,'[^'\]]+')*)\](?=\.map\(app=>|\)\n)/
+
+export function appsIn(text: string): string[] {
+  const list = APPS.exec(text)?.[1]
+  return list ? list.slice(1, -1).split("','") : []
+}
+
+const withoutApps = (text: string) =>
+  text
+    .replaceAll(new RegExp(APPS, "g"), "[]")
+    .replaceAll(/\[\]\.map\(app=>\((.+?)\)\+'\/'\+app\)/g, "[$1]")
+
+/** The plugin for OpenCode is another program when it looks into folders. */
+const isPlugin = (text: string) => text === pluginFor(appsIn(text))
+
+/** Whether two texts of Hotpaint differ at most in the folders they look into. */
+export const sameButApps = (a: string, b: string) =>
+  withoutApps(a) === withoutApps(b) || (isPlugin(a) && isPlugin(b))
 
 /** Claude Code, and every agent that left a folder in the project or in the home folder. */
 export function usedAgents(root: string, home = homedir()): Target[] {

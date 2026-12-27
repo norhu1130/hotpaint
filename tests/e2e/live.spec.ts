@@ -31,10 +31,13 @@ test("E39 a card with elements inside is carried itself, without a copy", async 
   expect(moved.heldUntilCue && moved.oneWay).toBe(true)
   expect(moved.leap).toBeLessThan(0.4)
   // The outline goes with the card.
-  const apart = samples.flatMap((s) =>
-    s.outline && s.live.card && s.pointer ? [Math.abs(s.outline.x + 3 - s.live.card.x)] : [],
+  const apart = samples.flatMap(({ outline, live, pointer, clock }) =>
+    outline && live.card && pointer
+      ? [{ clock, card: live.card.x, by: Math.abs(outline.x + 3 - live.card.x) }]
+      : [],
   )
-  expect(Math.max(...apart)).toBeLessThan(12)
+  // It failed once in WebKit for an unknown reason, so a failure lists every frame.
+  expect(Math.max(...apart.map(({ by }) => by)), JSON.stringify(apart)).toBeLessThan(12)
   expect(await noneLeft(app)).toBe(0)
 })
 

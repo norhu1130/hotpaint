@@ -76,6 +76,7 @@ for (const { name, source, command, lock, workspace, files } of CASES)
     const shared = join(top, "packages/ui/Notice.tsx")
     if (workspace) {
       sharePackage(dir, shared, command)
+      mkdirSync(join(top, ".git"))
     }
     const exec = (...args: string[]) => ["exec", "--yes", "--package", source, ...args]
     const hotpaint = (...args: string[]) =>
@@ -108,28 +109,30 @@ for (const { name, source, command, lock, workspace, files } of CASES)
         await page.goto(server.url)
         await expect(page.locator("hotpaint-overlay .chip")).toHaveText("Hotpaint · Connected")
         // The command as it stands in the settings, the way Claude Code starts it.
-        const settings = JSON.parse(read(".claude/settings.local.json"))
-        const hook = (file: string) =>
-          spawnSync("sh", ["-c", settings.hooks.PreToolUse[0].hooks[0].command], {
+        const hook = (file: string, project = dir) => {
+          const text = readFileSync(join(project, ".claude/settings.local.json"), "utf8")
+          return spawnSync("sh", ["-c", JSON.parse(text).hooks.PreToolUse[0].hooks[0].command], {
             cwd: "/",
-            env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+            env: { ...process.env, CLAUDE_PROJECT_DIR: project },
             input: JSON.stringify({
               hook_event_name: "PreToolUse",
               session_id: "s",
               tool_use_id: file,
               tool_name: "Edit",
-              cwd: dir,
+              cwd: project,
               tool_input: { file_path: join(realpathSync(top), file) },
             }),
             encoding: "utf8",
           })
+        }
         const edited = workspace ? "apps/web/app/page.tsx" : "app/page.tsx"
         expect(hook(edited)).toMatchObject({ status: 0, stdout: "", stderr: "" })
         if (workspace) {
           await expect(page.locator("#shared")).toHaveText("Words of the package")
           // The first measurement of the page.
           await page.waitForTimeout(1500)
-          hook("packages/ui/Notice.tsx")
+          // From an agent that was started at the top of the repository.
+          expect(hook("packages/ui/Notice.tsx", top)).toMatchObject({ status: 0, stderr: "" })
           writeFileSync(
             shared,
             readFileSync(shared, "utf8").replace("Words of the package", "Edited in the package"),
@@ -154,6 +157,8 @@ for (const { name, source, command, lock, workspace, files } of CASES)
       expect(JSON.parse(read("package.json"))).toEqual(JSON.parse(before.pkg))
       expect(readFileSync(join(top, lock), "utf8")).not.toContain(basename(TARBALL))
       expect(existsSync(join(dir, ".claude"))).toBe(false)
+      expect(existsSync(join(top, ".claude"))).toBe(false)
+      expect(existsSync(join(top, ".codex"))).toBe(false)
       expect(existsSync(join(dir, "node_modules/hotpaint"))).toBe(false)
     } finally {
       rmSync(top, { recursive: true, force: true })

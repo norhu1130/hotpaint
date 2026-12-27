@@ -1,19 +1,31 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import { messageOf } from "../shared/errors"
+import { targetsAbove } from "./above"
 import { CLAUDE, pickAgents, TARGETS, titleOf, usedAgents, type Target } from "./agents"
 import { askAgents, askToApply, canAsk } from "./ask"
 import { appOf, stepsOf, type Edit, type Framework } from "./frameworks"
 import { hookFile, hookState, missingHookKeys, parseSettings, setDevScript } from "./managed"
 import { deleteManifest, readManifest, writeManifest, type Manifest } from "./manifest"
 import { commandsOf, findManager, install, uninstall, type Manager } from "./packages"
-import { parentsOf, readPackage, readText, UserError, writeText, type PackageJson } from "./project"
+import { repositoryOf } from "../server/repository"
+import {
+  parentsOf,
+  readPackage,
+  readText,
+  removeIfEmpty,
+  UserError,
+  writeText,
+  type PackageJson,
+} from "./project"
 
 type InitOptions = {
   dryRun: boolean
   from: string
   /** Names separated by commas, or `all`. Without it, the agents that are in use. */
   agents?: string
+  /** Print the contents of new hook files too. */
+  verbose: boolean
   /** Do not ask, even at a terminal. */
   yes: boolean
 }
@@ -53,28 +65,40 @@ function plan(root: string, targets: Target[], manager: Manager) {
 
   const ready: Target[] = []
   const skipped: string[] = []
-  for (const target of targets) {
+  /** Returns the reason when the hooks cannot be added. */
+  const connect = (target: Target, record: "agents" | "above"): string | null => {
     const { id, file } = target
     const text = readText(join(root, file))
     const after = hookFile(target, text)
-    if (after === null) {
-      const reason = `${file} has contents that Hotpaint cannot merge with safely.`
-      if (id === "claude") throw manual(reason, framework, say)
-      skipped.push(`${reason} ${titleOf(target)} edits stay unnamed.`)
-      continue
-    }
-    ready.push(target)
+    if (after === null) return `${file} has contents that Hotpaint cannot merge with safely.`
     // Also when no event was added: an entry of an earlier version is replaced in place.
-    if (after === (text ?? "")) continue
+    if (after === (text ?? "")) return null
     edits.push({ file, before: text, after })
-    manifest.agents = {
+    manifest[record] = {
       [id]: {
         created: text === null,
         folders: missingFolders(root, file),
         createdKeys: target.kind === "entries" ? missingHookKeys(text ?? "", target) : [],
       },
-      ...manifest.agents,
+      ...manifest[record],
     }
+    return null
+  }
+  const above = targetsAbove(root)
+  for (const target of targets) {
+    const reason = connect(target, "agents")
+    if (reason) {
+      if (target.id === "claude") throw manual(reason, framework, say)
+      skipped.push(`${reason} ${titleOf(target)} edits stay unnamed.`)
+      continue
+    }
+    ready.push(target)
+    const top = above.find(({ id }) => id === target.id)?.target
+    const problem = top && connect(top, "above")
+    if (problem)
+      skipped.push(
+        `${problem} ${titleOf(target)} edits stay unnamed when it is started at the top of the repository.`,
+      )
   }
   return { pkg, edits, manifest, script, ready, skipped, disabled: hooksDisabled(root) }
 }
@@ -132,21 +156,21 @@ async function askForAgents(root: string, used: Target[]): Promise<Target[] | nu
 
 type Plan = ReturnType<typeof plan>
 
-/** Tell what is going to change. At a question, new hook files are only named. */
-function printPlan({ edits, script, ready }: Plan, first: string | null, asking: boolean) {
+/** Tell what is going to change. New hook files are only named, unless asked for in full. */
+function printPlan({ edits, script, ready }: Plan, first: string | null, verbose: boolean) {
   if (first) console.log(first)
   if (script) {
     console.log("\nupdate package.json")
     console.log(`  - "dev": "${script.previous}"`)
     console.log(`  + "dev": "${script.managed}"`)
   }
-  // New hook files are long and all alike. At a question, what changes in own files matters.
+  // New hook files are long and all alike. What changes in own files matters.
   const isNewHooks = ({ file, before }: Edit) =>
-    before === null && ready.some((target) => target.file === file)
-  const brief = asking ? edits.filter(isNewHooks) : []
+    before === null && ready.some((target) => file.endsWith(target.file))
+  const brief = verbose ? [] : edits.filter(isNewHooks)
   for (const edit of edits) if (!brief.includes(edit)) printDiff(edit)
   if (brief.length === 0) return
-  console.log("\ncreate the hooks of your agents (--dry-run shows their contents)")
+  console.log("\ncreate the hooks of your agents (--dry-run --verbose shows their contents)")
   for (const { file } of brief) console.log(`  + ${file}`)
 }
 
@@ -160,7 +184,9 @@ function snapshot(root: string, files: string[], edits: Edit[]): () => string[] 
     files.map((file) => [file, existsSync(file) ? readFileSync(file) : null]),
   )
   const hadManifest = readManifest(root)
-  const madeFolders = edits.flatMap(({ file }) => missingFolders(root, file))
+  const madeFolders = edits
+    .flatMap(({ file }) => missingFolders(root, file))
+    .toSorted((a, b) => b.length - a.length)
   return () => {
     const failed: string[] = []
     const attempt = attemptOr(failed)
@@ -169,8 +195,8 @@ function snapshot(root: string, files: string[], edits: Edit[]): () => string[] 
         if (bytes === null) rmSync(file, { force: true })
         else if (!existsSync(file) || !readFileSync(file).equals(bytes)) writeText(file, bytes)
       })
-    for (const folder of madeFolders)
-      attempt(folder, () => rmSync(join(root, folder), { recursive: true, force: true }))
+    // Somebody else can have put something there by now. That stays.
+    for (const folder of madeFolders) removeIfEmpty(join(root, folder))
     attempt(".hotpaint", () =>
       hadManifest ? writeManifest(root, hadManifest) : deleteManifest(root),
     )
@@ -188,19 +214,23 @@ const attemptOr = (failed: string[]) => (label: string, action: () => void) => {
 }
 
 /** Install and write everything, or nothing. */
-function apply(root: string, planned: Plan, manager: Manager, source: string | null) {
-  const { edits, manifest, script } = planned
-  const own = ["package.json", ...edits.map((edit) => edit.file)].map((file) => join(root, file))
-  const restore = snapshot(root, [...own, ...(source ? manager.files : [])], edits)
+function apply(root: string, look: () => Plan, manager: Manager, source: string | null) {
+  const back = [snapshot(root, [join(root, "package.json"), ...(source ? manager.files : [])], [])]
   let installed = false
+  let dependency: Manifest["dependency"]
   try {
     if (source) {
       console.log(`\nInstalling with ${manager.name} ...`)
       const result = install(root, manager, source)
       if (!result.ok) throw new UserError(`The install failed.\n${result.output}`)
       installed = true
-      manifest.dependency = { spec: dependencyOf(readPackage(root)) ?? "" }
+      dependency = { spec: dependencyOf(readPackage(root)) ?? "" }
     }
+    // An install takes a while, and an agent can have written its settings in the meantime.
+    const { edits, manifest, script } = look()
+    if (dependency) manifest.dependency = dependency
+    const files = edits.map(({ file }) => join(root, file))
+    back.unshift(snapshot(root, files, edits))
     // Record ownership first, so an interrupted run can still be removed.
     writeManifest(root, manifest)
     if (script) {
@@ -214,7 +244,7 @@ function apply(root: string, planned: Plan, manager: Manager, source: string | n
   } catch (error) {
     const failed: string[] = []
     if (installed) attemptOr(failed)("node_modules/hotpaint", () => void uninstall(root, manager))
-    failed.push(...restore())
+    failed.push(...back.flatMap((restore) => restore()))
     const reason = messageOf(error)
     throw new UserError(
       failed.length === 0
@@ -252,8 +282,14 @@ export async function init(root: string, options: InitOptions): Promise<boolean>
     for (const line of skipped) console.log(line)
     return true
   }
-  const toInstall = `install ${options.from} as a dev dependency with ${manager.name}`
-  printPlan(planned, missing ? toInstall : null, asking)
+  const lockfile = manager.files.find((file) => existsSync(file))
+  const written = ["package.json", ...(lockfile ? [relative(root, lockfile)] : [])]
+  const toInstall =
+    `install ${options.from} as a dev dependency with ${manager.name}\n` +
+    `  changes ${written.join(" and ")}`
+  printPlan(planned, missing ? toInstall : null, options.verbose)
+  if (!readManifest(root))
+    console.log("\ncreate .hotpaint, which Git ignores, to remember what `remove` takes back")
   if (options.dryRun) {
     console.log("\nDry run. Nothing was changed.")
     return true
@@ -262,12 +298,15 @@ export async function init(root: string, options: InitOptions): Promise<boolean>
     console.log()
     if (!(await askToApply())) return cancelled()
   }
-  apply(root, planned, manager, missing ? options.from : null)
+  apply(root, () => plan(root, targets, manager), manager, missing ? options.from : null)
 
   console.log(`\nConnected agents: ${ready.map(titleOf).join(", ")}`)
   for (const line of [...skipped, ...ready.flatMap(({ note }) => note ?? [])])
     console.log(`- ${line}`)
-  console.log(`\nDone. Start your app with \`${say.dev}\`.`)
+  const start = planned.pkg.scripts?.dev ? `with \`${say.dev}\`` : "as usual"
+  const top = repositoryOf(root)
+  const folder = top ? relative(top, root) : ""
+  console.log(`\nDone. Start your app ${start}${folder ? ` in ${folder}` : ""}.`)
   console.log(`If a cue does not show up, \`${say.hotpaint} doctor\` tells why.`)
   if (planned.disabled)
     console.log(

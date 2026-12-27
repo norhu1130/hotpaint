@@ -20,11 +20,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/demo-saas.gif" alt="On the landing page of a made-up product, a cursor labeled Claude rewrites the heading, changes the button, drags a panel aside, colors a bar and adds a suggestion" width="100%" />
+  <img src="docs/assets/session.gif" alt="After the words Now you can watch, a cursor labeled Claude works on the landing page of a made-up product: it rewrites the heading, changes the button, drags a panel aside, colors a bar and adds a suggestion" width="100%" />
 </p>
 
 <p align="center">
-  <sub>Real edits in a running app, triggered by a script for this recording.</sub>
+  <sub>A real Claude Code session, with the waiting cut. The opening words are an animation.</sub>
 </p>
 
 <p align="center">
@@ -41,6 +41,14 @@ npm run dev
 ```
 
 Then ask your agent to change a heading, and watch the page.
+
+Or let your agent set it up. Paste this line into it:
+
+```text
+Read https://hotpaint.dev/setup.md and set up Hotpaint in this project.
+```
+
+It looks at the project, asks what it cannot know, shows what will change, and waits for your yes. [What the agent reads](docs/SETUP.md)
 
 Works with **Next.js**, **Nuxt**, **SvelteKit**, **React Router**, and **React, Vue, Svelte, Solid and Preact** with Vite.
 
@@ -68,13 +76,12 @@ This runs your app as it was on `main` next to how it is now, compares the pages
 
 ## Agents
 
-| Agent                                           | Tested with                        |
-| ----------------------------------------------- | ---------------------------------- |
-| Claude Code                                     | Real sessions                      |
-| OpenCode                                        | The real CLI with a real model     |
-| Codex, Gemini CLI, Copilot CLI, Antigravity CLI | The real CLI with a scripted model |
-| Cursor, Devin, Windsurf                         | Documented hook formats only       |
-| Aider and other command line agents             | Start them with `hotpaint run`     |
+| Agent                                                     | Tested with                    |
+| --------------------------------------------------------- | ------------------------------ |
+| Claude Code                                               | Real sessions                  |
+| Codex, OpenCode, Gemini CLI, Antigravity CLI, Copilot CLI | The real CLI with a real model |
+| Cursor, Devin, Windsurf                                   | Documented hook formats only   |
+| Aider and other command line agents                       | Start them with `hotpaint run` |
 
 `init` finds the agents on your computer. Some, like Codex, ask you to trust the hooks first. [Agent setup](docs/AGENT_SETUP.md)
 

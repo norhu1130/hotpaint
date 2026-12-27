@@ -18,25 +18,43 @@ const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.to
 
 /** The styles of an element as they were, in the way of whatever the page says. */
 class Styles {
-  private before: { style: CSSStyleDeclaration; name: string; value: string; priority: string }[] =
-    []
+  private before: {
+    style: CSSStyleDeclaration
+    name: string
+    value: string
+    priority: string
+    /** Single sides that a value for all of them took the place of. */
+    parts: [name: string, value: string, priority: string][]
+  }[] = []
 
   set(element: HTMLElement | SVGElement, values: Record<string, string>) {
     const { style } = element
     // The page may animate its own changes, and this is not one of them.
     for (const [name, value] of Object.entries({ transition: "none", ...values })) {
       const known = { style, name, value: style.getPropertyValue(name) }
-      this.before.push({ ...known, priority: style.getPropertyPriority(name) })
+      const priority = style.getPropertyPriority(name)
+      const all = [...style].map((part): [string, string, string] => [
+        part,
+        style.getPropertyValue(part),
+        style.getPropertyPriority(part),
+      ])
       style.setProperty(name, value, "important")
+      const parts = all.filter(([part, old]) => style.getPropertyValue(part) !== old)
+      this.before.push({ ...known, priority, parts })
     }
   }
 
   release() {
     const back = (transitions: boolean) => {
-      for (const { style, name, value, priority } of this.before.toReversed())
-        if ((name === "transition") === transitions)
-          if (value === "") style.removeProperty(name)
-          else style.setProperty(name, value, priority)
+      for (const { style, name, value, priority, parts } of this.before.toReversed()) {
+        if ((name === "transition") !== transitions) continue
+        if (value !== "") {
+          style.setProperty(name, value, priority)
+          continue
+        }
+        style.removeProperty(name)
+        for (const part of parts) style.setProperty(...part)
+      }
     }
     back(false)
     // The new values have to be in effect before the page may animate again.

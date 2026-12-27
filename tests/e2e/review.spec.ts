@@ -173,6 +173,31 @@ test("R1 the animation begins with the old version and ends with the new one", a
   expect(last.share).toBeLessThan(0.002)
 })
 
+test("R1b a fill, a new link in a menu and a margin on one side", async ({ page }) => {
+  const version = (fill: string, link: string, margin: string) => ({
+    "/": `<style>body { margin: 40px; font: 16px sans-serif } li { display: inline-block; margin-right: 24px }</style>
+      <ul style="padding:0"><li><a>Home</a></li>${link}<li><a>Prices</a></li></ul>
+      <div style="${fill}padding:12px"><p>Inside of a box</p></div>
+      <h2 style="margin-top:${margin}">Later</h2>`,
+  })
+  const { output, folder, report } = await compare(
+    version("", "", "20px"),
+    version("background:#fd8;", "<li><a>Docs</a></li>", "60px"),
+  )
+  expect(output).toContain("Report:")
+  expect(report).toContain("&lt;a&gt; “Docs”: added")
+  expect(report).toContain("fill")
+  expect(report).not.toMatch(/“Prices”: moved|&lt;div&gt;: (added|removed)/)
+  const film = join(folder, "1-changes.webp")
+  for (const [frame, still] of [
+    ["first", "1-before.webp"],
+    ["last", "1-after.webp"],
+  ] as const)
+    expect((await difference(page, film, frame, join(folder, still))).share, frame).toBeLessThan(
+      0.002,
+    )
+})
+
 test("R2 a moved element, a new page, one that is gone and one that stays the same", async ({
   page,
 }) => {

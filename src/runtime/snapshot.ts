@@ -97,12 +97,21 @@ const isCandidate = (element: Element) =>
   ((isCustom(element) || element.matches(TEXTUAL)) && ownText(element) !== "") ||
   ((isCustom(element) || element.matches(BOX)) && hasPaint(element))
 
+/** The markup of a drawing without the names it gives its parts. A framework makes them up. */
+function drawingOf(element: Element): string {
+  const ids = [...element.querySelectorAll("[id]")].map(({ id }) => id)
+  return ids.reduce(
+    (markup, id, i) => markup.replaceAll(`"${id}"`, `"${i}"`).replaceAll(`#${id}`, `#${i}`),
+    element.innerHTML,
+  )
+}
+
 /** What a media element shows. A hash stands in for drawn content, which is never kept. */
 function sourceOf(element: Element): string {
   if (element instanceof HTMLImageElement) return element.currentSrc || element.src
   if (element instanceof HTMLVideoElement) return `${element.currentSrc}${JOIN}${element.poster}`
   if (element instanceof SVGElement) {
-    const markup = element.innerHTML
+    const markup = drawingOf(element)
     let hash = markup.length
     for (let i = 0; i < Math.min(markup.length, 4000); i++)
       hash = (hash * 31 + markup.charCodeAt(i)) | 0
@@ -141,6 +150,8 @@ export class Registry {
   private nodes = new Map<string, WeakRef<Element>>()
   private nextUid = 1
   private candidates = new Set<Element>()
+  /** Boxes that would be followed if they painted anything. */
+  private plain = new Set<string>()
   private onScreen = new Map<Element, boolean>()
   private intersection: IntersectionObserver
   private resize: ResizeObserver
@@ -166,10 +177,14 @@ export class Registry {
   /** Reconcile the candidate list with the document. Called only when structure may have changed. */
   refresh() {
     const found = new Set<Element>()
+    const plain = new Set<string>()
     for (const element of document.body.querySelectorAll(candidatesOf(document.body))) {
       if (found.size >= MAX_CANDIDATES) break
-      if (isCandidate(element) && !isExcluded(element)) found.add(element)
+      if (isExcluded(element)) continue
+      if (isCandidate(element)) found.add(element)
+      else plain.add(this.name(element))
     }
+    this.plain = plain
     for (const element of this.candidates) {
       if (found.has(element)) continue
       this.intersection.unobserve(element)
@@ -277,6 +292,7 @@ export class Registry {
         else outside.add(snapshot.uid)
     }
     frame.outside = outside
+    frame.plain = this.plain
     frame.animating = animating
     frame.page = this.readPage(revision, scroll)
     return frame
@@ -302,12 +318,18 @@ export class Registry {
     }
   }
 
-  uid(element: Element): string {
+  /** Tells elements apart, also those that are not followed and cannot be found by it. */
+  private name(element: Element): string {
     let uid = this.uids.get(element)
     if (!uid) {
       uid = `n${this.nextUid++}`
       this.uids.set(element, uid)
     }
+    return uid
+  }
+
+  uid(element: Element): string {
+    const uid = this.name(element)
     if (!this.nodes.has(uid)) this.nodes.set(uid, new WeakRef(element))
     return uid
   }
@@ -362,6 +384,39 @@ function isShown(element: Element, snapshot: Snapshot): boolean {
     computed.visibility === "visible" &&
     computed.opacity !== "0"
   )
+}
+
+/**
+ * Whether at least half of an element is left where closed boxes around it cut it off. What a
+ * box scrolls out of view is not cut off, so from there on the box counts in its place.
+ */
+export function isUncut(element: Element): boolean {
+  let own: DOMRect = element.getBoundingClientRect()
+  let { left, top, right, bottom } = own
+  const isOpen = () => {
+    const seen = Math.max(0, right - left) * Math.max(0, bottom - top)
+    return seen * 2 >= own.width * own.height
+  }
+  let { position } = getComputedStyle(element)
+  for (let box = element.parentElement; box && box !== document.body; box = box.parentElement) {
+    if (position === "fixed") break
+    const style = getComputedStyle(box)
+    if (position === "absolute" && style.position === "static") continue
+    position = style.position
+    const edge = box.getBoundingClientRect()
+    if (/auto|scroll/.test(style.overflow)) {
+      if (!isOpen() || edge.width * edge.height === 0) return false
+      own = edge
+      ;({ left, top, right, bottom } = edge)
+      continue
+    }
+    if (!/hidden|clip/.test(style.overflow)) continue
+    left = Math.max(left, edge.left)
+    top = Math.max(top, edge.top)
+    right = Math.min(right, edge.right)
+    bottom = Math.min(bottom, edge.bottom)
+  }
+  return isOpen()
 }
 
 /** Name of the animations with which a cue moves a real element. They are not the page's. */

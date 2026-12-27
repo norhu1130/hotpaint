@@ -76,6 +76,26 @@ const look = (element: Element, change: TargetChange, only?: Set<StyleName>): Pa
   return Object.keys(frame).length > 0 ? [{ element, frames: [frame] }] : []
 }
 
+/** The part of the time of a step for which its look stays. */
+const PAUSE = 0.4
+
+/** The same through the looks between the old and the new one. */
+function looksOf(element: Element, change: TargetChange): Part[] {
+  const via = change.via ?? []
+  const between = via.flatMap(({ styles }, i) => {
+    const actions = change.actions.map((action) =>
+      action.kind === "style" ? { ...action, from: styles[action.property] } : action,
+    )
+    const frame = oldLook({ ...change, actions })
+    const at = (part: number) => (i + 1 + part) / (via.length + 1)
+    return [
+      { ...frame, offset: at(-PAUSE / 2) },
+      { ...frame, offset: at(PAUSE / 2) },
+    ]
+  })
+  return look(element, change).map((part) => ({ ...part, frames: [...part.frames, ...between] }))
+}
+
 /** Width and height as they were before they changed by this much. */
 function oldSize(element: Element, dw: number, dh: number): Part[] {
   const computed = getComputedStyle(element)
@@ -142,6 +162,8 @@ const keepsSize = ({ before, after, actions }: TargetChange) =>
 
 /** Whether the cue of this change moves or paints a copy, and leaves the element alone. */
 function showsCopy(change: TargetChange, resolve: Resolve): boolean {
+  // Only the element itself can go through several looks.
+  if (change.via) return false
   const element = resolve(change.uid)
   if (!element) return false
   const recipe = recipeOf(change)
@@ -166,8 +188,7 @@ function partsOf(change: TargetChange, resolve: Resolve): Part[] {
   const element = resolve(change.uid)
   if (!element) return []
   const { before, after } = change
-  if (recipe === "transform" || recipe === "spacing" || recipe === "page")
-    return look(element, change)
+  if (recipe === "transform" || recipe === "page") return look(element, change)
   if (recipe === "appear") return [{ element, frames: [{ opacity: 0, offset: 0 }] }]
   if (recipe === "text") {
     // New text that takes more lines is uncovered as the things below it make room.
@@ -183,7 +204,9 @@ function partsOf(change: TargetChange, resolve: Resolve): Part[] {
     const to = centerOf(after.rect)
     return [back(element, from.x - to.x, from.y - to.y), ...look(element, change)]
   }
-  if (recipe === "restyle" || recipe === "morph" || recipe === "sweep") return look(element, change)
+  if (recipe === "restyle" || recipe === "morph" || recipe === "spacing")
+    return looksOf(element, change)
+  if (recipe === "sweep") return look(element, change)
   if (recipe === "resize")
     return oldSize(
       element,

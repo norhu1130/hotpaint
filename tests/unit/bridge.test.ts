@@ -1,6 +1,10 @@
-import { statSync } from "node:fs"
+import { mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
+import { createServer } from "node:http"
+import { connect, type AddressInfo } from "node:net"
+import { join } from "node:path"
 import { afterEach, beforeEach, expect, test } from "vitest"
 import { WebSocket } from "ws"
+import { closeBridge, openBridge } from "../../src/cli/open"
 import { startBridge, type Bridge } from "../../src/server/bridge"
 import {
   discoveryPath,
@@ -91,6 +95,15 @@ test("tabs need the exact origin and run", async () => {
   expect(await tab("http://localhost:3000", "old").ready).toBe(false)
 })
 
+test("a page of another server connects when its origin is allowed", async () => {
+  bridge.setAppPort(5173)
+  bridge.allowPages((origin) => origin === "http://localhost:8000")
+  expect(await tab("http://localhost:8000").ready).toBe(true)
+  expect(await tab("http://localhost:5173").ready).toBe(true)
+  expect(await tab("http://localhost:8001").ready).toBe(false)
+  expect(await tab("http://localhost:8000", "old").ready).toBe(false)
+})
+
 test("a file change reaches every tab as fingerprints, never as text", async () => {
   bridge.setAppPort(3000)
   const [a, b] = [tab("http://localhost:3000"), tab("http://localhost:3000")]
@@ -171,7 +184,7 @@ test("discovery is private, exclusive and removed only by its own run", async ()
   expect(writeDiscovery(root, own)).toBe(true)
   expect(writeDiscovery(root, own)).toBe(false)
   expect(statSync(discoveryPath(root)).mode & 0o777).toBe(0o600)
-  expect(readDiscovery(root)).toEqual(own)
+  expect(readDiscovery(root)).toMatchObject(own)
   expect(await isLive(own)).toBe(true)
   expect(await isLive({ ...own, run: "other" })).toBe(false)
   removeDiscovery(root, "other")
@@ -213,4 +226,73 @@ test("the status tells which hooks reported and how many pages are connected, to
   expect(status!.agents.codex).toBeGreaterThanOrEqual(before)
   expect(await readStatus({ ...discovery, token: "wrong" })).toBeNull()
   expect((await fetch(`http://127.0.0.1:${bridge.port}/v1/status`)).status).toBe(401)
+})
+
+test("a connection that breaks off while it is refused does no harm", async () => {
+  const failures: unknown[] = []
+  const failed = (error: unknown) => failures.push(error)
+  process.on("uncaughtException", failed)
+  for (const path of ["/", "//", "/v1/live"]) {
+    const socket = connect(bridge.port, "127.0.0.1")
+    socket.on("error", () => {})
+    await new Promise((resolve) => socket.once("connect", resolve))
+    const head = "Host: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"
+    socket.write(`GET ${path} HTTP/1.1\r\n${head}`, () => socket.resetAndDestroy())
+    await wait(50)
+  }
+  process.off("uncaughtException", failed)
+  expect(failures).toEqual([])
+  expect(await post(JSON.stringify(hook()))).toBe(202)
+})
+
+test("the folders next to the app can change while it runs", async () => {
+  const top = tempFolder("others")
+  for (const folder of ["app", "one", "two"]) mkdirSync(join(top, folder))
+  const own = await startBridge(join(top, "app"), ["../one"])
+  own.setAppPort(3000)
+  const socket = new WebSocket(`ws://127.0.0.1:${own.port}/v1/live?run=${own.run}`, {
+    origin: "http://localhost:3000",
+  })
+  const files: unknown[] = []
+  socket.on("message", (data) => files.push(JSON.parse(String(data)).notice?.kind))
+  await new Promise((resolve) => socket.once("open", resolve))
+  own.watchOthers(["../two"])
+  await wait(200)
+  writeFileSync(join(top, "one/a.html"), "<p>One</p>")
+  await wait(400)
+  expect(files.filter(Boolean)).toEqual([])
+  writeFileSync(join(top, "two/a.html"), "<p>Two</p>")
+  await wait(400)
+  expect(files.filter(Boolean)).toEqual(["markup"])
+  socket.terminate()
+  await own.close()
+})
+
+test("a page connects once when the plugin is twice in a config", async () => {
+  const server = createServer()
+  for (let i = 0; i < 2; i++)
+    server.on("upgrade", (request, socket, head) => bridge.connect(request, socket, head))
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const { port } = server.address() as AddressInfo
+  bridge.setAppPort(port)
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/live?run=${bridge.run}`, {
+    origin: `http://localhost:${port}`,
+  })
+  opened.push(socket)
+  const hello = await new Promise((resolve, reject) => {
+    socket.once("message", (data) => resolve(JSON.parse(String(data)).type))
+    socket.once("error", reject)
+  })
+  expect(hello).toBe("hello")
+  server.closeAllConnections()
+  server.close()
+})
+
+test("a hook file that cannot be read does not keep the app from starting", async () => {
+  const root = realpathSync(tempFolder("unreadable"))
+  // Docker makes a folder of a file that is not there.
+  mkdirSync(join(root, ".codex/hooks.json"), { recursive: true })
+  const own = await openBridge(root)
+  expect(own).not.toBeNull()
+  await closeBridge(root, own!)
 })

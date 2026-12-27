@@ -12,10 +12,8 @@ import {
 } from "./managed"
 import type { Manifest } from "./manifest"
 import { addNuxtModule, isNuxtReady, nuxtConfigs, removeNuxtModule } from "./nuxt"
-import { findPackage, parseNextDev, readText, type PackageJson } from "./project"
+import { findNextDev, findPackage, readText, type PackageJson } from "./project"
 import { addVitePlugin, isViteReady, removeVitePlugin, viteConfigs } from "./vite"
-
-export const WRAPPER = "hotpaint dev -- "
 
 export type Edit = { file: string; before: string | null; after: string }
 /** What has to change for the page to load Hotpaint, or why that cannot be done. */
@@ -62,14 +60,9 @@ const next: Framework = {
   wire(root, pkg) {
     const dev = pkg.scripts?.dev
     if (dev === undefined) return { problem: "There is no dev script in package.json." }
-    const wrapped = dev.startsWith(WRAPPER)
-    if (!parseNextDev(wrapped ? dev.slice(WRAPPER.length) : dev))
-      return {
-        problem: wrapped
-          ? `Cannot read the dev script: ${dev}`
-          : `The dev script is not a plain \`next dev\`: ${dev}`,
-      }
-    const script = wrapped ? null : { previous: dev, managed: WRAPPER + dev }
+    const found = findNextDev(dev)
+    if (!found) return { problem: `Cannot tell where Hotpaint goes in the dev script: ${dev}` }
+    const script = found.isManaged ? null : { previous: dev, managed: found.managed }
 
     const clients = clientFiles(root)
     if (clients.length > 1)
@@ -162,7 +155,7 @@ const vite: Framework = {
     add: addVitePlugin,
   }),
   steps: [
-    'In vite.config.ts, add `import hotpaint from "hotpaint/vite"` and put `hotpaint()` into `plugins`.',
+    'In vite.config.ts, add `import hotpaint from "hotpaint/vite"` and put `hotpaint()` into `plugins`, or export the config as `hotpaint.wrap(config)`.',
   ],
 }
 

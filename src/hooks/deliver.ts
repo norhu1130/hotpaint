@@ -1,14 +1,30 @@
 import { request } from "node:http"
 import { dirname } from "node:path"
-import { readDiscovery, type Discovery } from "../server/discovery"
+import { readBelow, readDiscovery, type Discovery } from "../server/discovery"
 import type { HookV2 } from "../shared/protocol"
 
 const REQUEST_TIMEOUT = 400
 
+type App = { root: string; discovery: Discovery }
+
+/**
+ * The running apps that an agent can be working on. The first folder is the one it was started
+ * in: when that is the top of a repository, its apps are in folders below.
+ */
+export function findApps(folders: (string | undefined)[]): App[] {
+  const around = findAround(folders)
+  const start = folders.find(Boolean)
+  const below = start === undefined ? [] : readBelow(start)
+  return [
+    ...(around ? [around] : []),
+    ...below
+      .filter(({ run }) => run !== around?.discovery.run)
+      .map((discovery) => ({ root: discovery.root!, discovery })),
+  ]
+}
+
 /** The running app in one of these folders, or in a folder around it. */
-export function findApp(
-  folders: (string | undefined)[],
-): { root: string; discovery: Discovery } | null {
+function findAround(folders: (string | undefined)[]): App | null {
   for (const folder of folders)
     for (let root = folder; root; root = dirname(root)) {
       const discovery = readDiscovery(root)

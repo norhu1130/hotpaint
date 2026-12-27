@@ -23,6 +23,7 @@ export async function dev(root: string, command: string[]): Promise<number> {
   const env: NodeJS.ProcessEnv = { ...process.env }
   delete env.NEXT_PUBLIC_HOTPAINT_PORT
   delete env.NEXT_PUBLIC_HOTPAINT_RUN
+  delete env.NEXT_PUBLIC_HOTPAINT_LIVE
   if (bridge) {
     env.NEXT_PUBLIC_HOTPAINT_PORT = String(bridge.port)
     env.NEXT_PUBLIC_HOTPAINT_RUN = bridge.run

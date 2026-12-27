@@ -15,7 +15,7 @@ import {
   type TextMetrics,
 } from "./facsimile"
 import type { Stage } from "./root"
-import { EASE_BOTH, SLOW_ACT, SLOW_REACH, type Clock } from "./timing"
+import { EASE_BOTH, SLOW_ACT, SLOW_REACH, STEP, type Clock } from "./timing"
 import { repaint, Travel } from "./travel"
 
 /** Splitting these would break shaping or visual order. */
@@ -64,6 +64,7 @@ function coverLine(
   metrics: TextMetrics,
   surface: string | null,
   old: OldStyles = {},
+  widest = text,
 ) {
   const { content } = metrics
   const origin = { x: content.x - 1, y: content.y - 1 }
@@ -73,7 +74,7 @@ function coverLine(
   span.textContent = text
   line.append(span)
   mask.append(line)
-  if (canSpill(target, text, metrics)) mask.style.overflow = "visible"
+  if (canSpill(target, widest, metrics)) mask.style.overflow = "visible"
   return { mask, line, old: span, origin, metrics }
 }
 
@@ -156,6 +157,12 @@ const oldStyles = ({ actions }: TargetChange): OldStyles =>
     ),
   )
 
+/** What the element said between the old words and the new ones, as far as it can be typed. */
+const wordsBetween = ({ via = [], before }: TargetChange): string[] =>
+  via
+    .map(({ text }) => text)
+    .filter((text, i, all) => text !== (all[i - 1] ?? before.text) && canSplit(graphemes(text)))
+
 /** The old words over the new ones, on any background. Null when they cannot be drawn. */
 function coverText(
   target: Element,
@@ -171,7 +178,8 @@ function coverText(
   if (!surface && !veil) return null
   const metrics = canSplit(graphemes(after)) ? measureLabel(target) : null
   if (metrics) {
-    const line = coverLine(target, before, metrics, surface)
+    const widest = [before, ...wordsBetween(change)].reduce((a, b) => (b.length > a.length ? b : a))
+    const line = coverLine(target, before, metrics, surface, {}, widest)
     const at = metrics.content
     if (surface || paintText(line.line, target, at))
       return { mask: line.mask, veil, line, fresh: wear(line.line, old) }
@@ -211,13 +219,17 @@ export async function playText(
 
   const oldBox = old.getBoundingClientRect()
   const baseline = glyphs.y + glyphs.height * 0.72
+  /** Goes over the words that stand there, which are typed over next. */
+  const select = async (words: HTMLElement, right: number) => {
+    words.className = "marked"
+    stage.selection.show(box)
+    await Promise.all([
+      stage.cursor.moveTo(Math.min(right, content.x + content.width), baseline, 130, clock),
+      clock.wait(150),
+    ])
+  }
   await stage.cursor.moveTo(Math.max(oldBox.left, content.x), baseline, SLOW_REACH, clock)
-  old.className = "marked"
-  stage.selection.show(box)
-  await Promise.all([
-    stage.cursor.moveTo(Math.min(oldBox.right, content.x + content.width), baseline, 130, clock),
-    clock.wait(150),
-  ])
+  await select(old, oldBox.right)
 
   // The remainder stays laid out but hidden, so the last frame equals the real text.
   const shown = document.createElement("span")
@@ -231,22 +243,31 @@ export async function playText(
   line.replaceChildren(shown, rest)
   mask.append(caret)
 
-  const duration = after.length > LONG_TEXT ? 800 : 500
-  const started = performance.now()
-  void travel?.run(clock, duration, EASE_BOTH).catch(() => {})
-  for (let count = 0; count <= units.length; count++) {
-    shown.textContent = units.slice(0, count).join("")
-    rest.textContent = units.slice(count).join("")
-    // The line may be on its way together with the element. The pointer goes with both.
-    const ridden = mask.getBoundingClientRect().left - origin.x
-    const edge =
-      (count === 0 ? rest.getBoundingClientRect().left : shown.getBoundingClientRect().right) -
-      ridden
-    caret.style.left = `${edge - origin.x}px`
-    void stage.cursor.moveTo(edge + 4, baseline, 60, clock, "linear").catch(() => {})
-    const due = started + clock.ms((duration * (count + 1)) / (units.length + 1))
-    await clock.wait(Math.max(0, due - performance.now()) / clock.speed)
+  const type = async (letters: string[], duration: number) => {
+    shown.className = ""
+    const started = performance.now()
+    for (let count = 0; count <= letters.length; count++) {
+      shown.textContent = letters.slice(0, count).join("")
+      rest.textContent = letters.slice(count).join("")
+      // The line may be on its way together with the element. The pointer goes with both.
+      const ridden = mask.getBoundingClientRect().left - origin.x
+      const edge =
+        (count === 0 ? rest.getBoundingClientRect().left : shown.getBoundingClientRect().right) -
+        ridden
+      caret.style.left = `${edge - origin.x}px`
+      void stage.cursor.moveTo(edge + 4, baseline, 60, clock, "linear").catch(() => {})
+      const due = started + clock.ms((duration * (count + 1)) / (letters.length + 1))
+      await clock.wait(Math.max(0, due - performance.now()) / clock.speed)
+    }
   }
+  for (const words of wordsBetween(change)) {
+    await type(graphemes(words)!, STEP / 2)
+    await clock.wait(STEP / 2)
+    await select(shown, shown.getBoundingClientRect().right)
+  }
+  const duration = after.length > LONG_TEXT ? 800 : 500
+  void travel?.run(clock, duration, EASE_BOTH).catch(() => {})
+  await type(units, duration)
   caret.remove()
   await clock.wait(100)
   mask.remove()

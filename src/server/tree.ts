@@ -27,6 +27,7 @@ const isGone = (error: unknown) =>
  */
 export function watchTree(top: string, { skip, changed, failed }: Options): Tree {
   const folders = new Map<string, FSWatcher>()
+  let told = false
   const drop = (folder: string) => {
     for (const [name, watcher] of folders) {
       if (name !== folder && !name.startsWith(`${folder}/`)) continue
@@ -54,14 +55,13 @@ export function watchTree(top: string, { skip, changed, failed }: Options): Tree
         if (entry.isDirectory() && !skip(inside(entry.name))) add(inside(entry.name))
     } catch (error) {
       // Deleted again already. Its own folder tells.
-      if (!folder || !isGone(error)) throw error
+      if (folder && isGone(error)) return
+      // One that cannot be read, such as that of a database, must not stop the others.
+      if (!told) failed(error)
+      told = true
     }
   }
-  try {
-    add("")
-  } catch (error) {
-    failed(error)
-  }
+  add("")
   return {
     close() {
       for (const watcher of folders.values()) watcher.close()

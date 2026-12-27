@@ -1,18 +1,30 @@
 import { createHash } from "node:crypto"
 import {
   chmodSync,
+  existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, sep } from "node:path"
+import { repositoryOf } from "./repository"
 
-export type Discovery = { v: 1; run: string; port: number; token: string; pid: number }
+export type Discovery = {
+  v: 1
+  run: string
+  port: number
+  token: string
+  pid: number
+  /** The app, and the repository around it. An earlier version does not write them. */
+  root?: string
+  repository?: string | null
+}
 
 /**
  * Per-user directory. On Unix the path is fixed instead of following TMPDIR, because an
@@ -38,7 +50,37 @@ function isPrivate(path: string): boolean {
 
 export function readDiscovery(root: string): Discovery | null {
   try {
-    const path = discoveryPath(root)
+    return readFrom(discoveryPath(root))
+  } catch {
+    return null
+  }
+}
+
+/** The apps that run in folders below this one and belong to the same repository. */
+export function readBelow(folder: string): Discovery[] {
+  try {
+    const top = realpathSync.native(folder)
+    const isIn = (path: string, around: string) => path === around || path.startsWith(around + sep)
+    return readdirSync(directory())
+      .filter((name) => name.endsWith(".json"))
+      .flatMap((name) => readFrom(join(directory(), name)) ?? [])
+      .filter(
+        ({ root, repository }) =>
+          root &&
+          repository &&
+          root !== top &&
+          isIn(root, top) &&
+          isIn(top, repository) &&
+          // A server that was killed leaves its record, and the folder can be gone by now.
+          existsSync(root),
+      )
+  } catch {
+    return []
+  }
+}
+
+function readFrom(path: string): Discovery | null {
+  try {
     if (!isPrivate(directory()) || !isPrivate(path)) return null
     const value = JSON.parse(readFileSync(path, "utf8")) as Partial<Discovery>
     if (value.v !== 1 || typeof value.run !== "string" || typeof value.token !== "string")
@@ -59,8 +101,10 @@ export function writeDiscovery(root: string, discovery: Discovery): boolean {
     chmodSync(folder, 0o700)
   }
   const path = discoveryPath(root)
+  const app = realpathSync.native(root)
+  const contents = { ...discovery, root: app, repository: repositoryOf(app) }
   const draft = `${path}.${process.pid}.tmp`
-  writeFileSync(draft, JSON.stringify(discovery), { mode: 0o600 })
+  writeFileSync(draft, JSON.stringify(contents), { mode: 0o600 })
   try {
     linkSync(draft, path)
     return true

@@ -12,7 +12,7 @@ import {
   setDevScript,
   upgradeClientBlock,
 } from "../../src/cli/managed"
-import { parseNextDev, writeText } from "../../src/cli/project"
+import { findNextDev, writeText } from "../../src/cli/project"
 import { tempFolder } from "./folder"
 
 describe("client block", () => {
@@ -134,19 +134,53 @@ describe("hooks", () => {
   })
 })
 
-test("only plain next dev scripts are accepted", () => {
-  expect(parseNextDev("next dev")).toEqual([])
-  expect(parseNextDev("next dev --turbopack -p 4000")).toEqual(["--turbopack", "-p", "4000"])
+test("Hotpaint goes before `next dev`, wherever a command can begin", () => {
+  const scripts = {
+    "next dev": [],
+    "next dev --turbopack -p 4000": ["--turbopack", "-p", "4000"],
+    "next dev -p ${PORT:-3000}": ["-p", "${PORT:-3000}"],
+    "PORT=1 next dev": [],
+    "NODE_OPTIONS='--inspect --no-warnings' next dev": [],
+    'cross-env A=1 B="x y" next dev': [],
+    "npx next dev": [],
+    "dotenv -e ../../.env -- next dev": [],
+    "next dev | pino-pretty": [],
+    "next dev & npm run watch": [],
+    // Of Cal.com, Dub and Formbricks.
+    "turbo run copy-app-store-static && next dev --turbopack": ["--turbopack"],
+    'pnpm prisma:generate && concurrently --kill-others "next dev --turbopack --port 8888"': [
+      "--turbopack",
+      "--port",
+      "8888",
+    ],
+    "next dev --turbopack > dev.log 2>&1": ["--turbopack"],
+    "next dev 2>dev.log -p 3000": ["-p", "3000"],
+    "pnpm locales:link-survey && next dev -p 3000 --turbopack": ["-p", "3000", "--turbopack"],
+  }
+  for (const [script, args] of Object.entries(scripts)) {
+    const managed = script.replace("next dev", "hotpaint dev -- next dev")
+    const found = findNextDev(script)
+    expect(found, script).toEqual({ plain: script, managed, isManaged: false, args })
+    expect(findNextDev(managed), script).toEqual({ ...found, isManaged: true })
+  }
+})
+
+test("a script in which that place is not clear is refused", () => {
   for (const script of [
+    "",
     "next",
     "next build",
-    "PORT=1 next dev",
-    "next dev && x",
-    "next dev -p $PORT",
-    "concurrently 'next dev'",
-    "next dev; rm x",
+    "next devtools",
+    "next dev:web",
+    "next dev && next dev -p 2",
+    "echo starting next dev",
+    "npm run next dev",
+    "bun --bun next dev",
+    "node node_modules/.bin/next dev",
+    "cd apps/web && next dev",
+    "(cd web; next dev)",
   ])
-    expect(parseNextDev(script), script).toBeNull()
+    expect(findNextDev(script), script).toBeNull()
 })
 
 test("the script edit leaves the rest of package.json alone", () => {

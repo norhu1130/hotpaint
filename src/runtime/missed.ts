@@ -1,4 +1,5 @@
 import { foldChange } from "./diff"
+import { withSteps } from "./steps"
 import type { Rect, Snapshot, TargetChange } from "./types"
 
 /** Older ones are dropped. They hold only what was measured, and only in this tab. */
@@ -23,10 +24,17 @@ type MissedCount = { certain: number; unsure: number }
 const has = (change: TargetChange, kind: "appear" | "leave") =>
   change.actions.some((action) => action.kind === kind)
 
-/** Two changes of one element as one, from the first look to the last. Null when they cancel. */
+/**
+ * Two changes of one element as one, from the first look through those between to the last.
+ * Null when they cancel.
+ */
 function join(older: TargetChange, newer: TargetChange): TargetChange | null {
   if (has(older, "leave")) return has(newer, "appear") ? null : newer
-  if (!has(older, "appear")) return foldChange(older, newer)
+  if (!has(older, "appear")) {
+    const folded = foldChange(older, newer)
+    const looks = [...(older.via ?? []), older.after, ...(newer.via ?? [])]
+    return folded && withSteps(folded, looks)
+  }
   if (has(newer, "leave")) return null
   // Whoever was away sees something new, however often it was changed since.
   const { uid, after } = newer
@@ -63,10 +71,15 @@ export class Missed {
       if (isNew) this.list = [...this.list, edit].slice(-MAX_MISSED)
       return
     }
+    // Only the place is known of the newer one, and what is kept says more.
+    if (edit.still && change.actions.length === 0) {
+      known.certain ||= edit.certain
+      return
+    }
     // Something that was only pointed out has no earlier look to start from.
     const joined =
       known.still && !has(change, "leave")
-        ? { ...change, before: change.after }
+        ? { ...change, before: change.after, via: undefined }
         : join(known.change, change)
     const next = joined && {
       ...known,
@@ -98,8 +111,13 @@ export class Missed {
     // The uids of the page before mean other elements in this one.
     const past = (snapshot: Snapshot) => ({ ...snapshot, uid: `before-${snapshot.uid}` })
     const edits = saved.map((edit) => {
-      const { uid, before, after, actions } = edit.change
-      const change = { uid: `before-${uid}`, before: past(before), after: past(after), actions }
+      const { uid, before, after } = edit.change
+      const change = {
+        ...edit.change,
+        uid: `before-${uid}`,
+        before: past(before),
+        after: past(after),
+      }
       return { ...edit, change }
     })
     this.list = [...edits, ...this.list].slice(-MAX_MISSED)
@@ -127,7 +145,8 @@ export const isMissedEdit = (value: unknown): value is MissedEdit => {
     typeof edit.change?.uid === "string" &&
     typeof edit.change.before?.rect === "object" &&
     typeof edit.change.after?.rect === "object" &&
-    Array.isArray(edit.change.actions)
+    Array.isArray(edit.change.actions) &&
+    (edit.change.via === undefined || Array.isArray(edit.change.via))
   )
 }
 
@@ -153,6 +172,7 @@ export function rebase(
   return {
     still,
     change: {
+      ...change,
       uid,
       before: { ...change.before, uid, rect: moved(change.before.rect) },
       after: now,

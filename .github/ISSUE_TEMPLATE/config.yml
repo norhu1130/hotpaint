@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://hotpaint.dev/docs
+    about: Setup, supported frameworks and agents, known limits, and help when an edit is not shown.

@@ -5,7 +5,7 @@ export default function Page() {
   return (
     <main>
       <Hero />
-      <Link href="/server">Server page</Link>
+      <Link href="/server">Server page</Link> <Link href="/styles">Styles</Link>
     </main>
   )
 }

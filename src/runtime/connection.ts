@@ -21,7 +21,8 @@ export class Connection {
   private listeners = new AbortController()
 
   constructor(
-    private port: string,
+    /** Tried in turn until one answers. */
+    private addresses: string[],
     private run: string,
     private on: Handlers,
   ) {
@@ -56,18 +57,22 @@ export class Connection {
     }
   }
 
-  private open() {
+  private open(): void {
     clearTimeout(this.timer)
     if (this.stopped || (this.socket && this.socket.readyState <= WebSocket.OPEN)) return
     this.on.state("reconnecting")
-    let socket: WebSocket
-    try {
-      socket = new WebSocket(
-        `ws://127.0.0.1:${this.port}/v1/live?run=${encodeURIComponent(this.run)}`,
-      )
-    } catch {
+    const address = this.addresses[this.attempts % this.addresses.length]
+    if (address === undefined) {
       this.stopped = true
       return this.on.state("offline")
+    }
+    let socket: WebSocket
+    try {
+      socket = new WebSocket(`${address}?run=${encodeURIComponent(this.run)}`)
+    } catch {
+      // The page may never connect to this one.
+      this.addresses = this.addresses.filter((other) => other !== address)
+      return this.open()
     }
     this.socket = socket
     socket.onmessage = ({ data }) => {
@@ -85,13 +90,16 @@ export class Connection {
       } else if (message.type === "change") this.on.change(message.notice, message.replayed)
       else this.on.owner(message.seq, message.owner)
     }
-    socket.onclose = () => {
+    const ended = () => {
       if (this.stopped || socket !== this.socket) return
       this.socket = null
       if (++this.attempts >= MAX_ATTEMPTS) return this.on.state("offline")
       this.on.state("reconnecting")
       this.timer = window.setTimeout(() => this.open(), Math.min(250 * 2 ** this.attempts, 8000))
     }
+    socket.onclose = ended
+    // For an address that the page may not connect to, Chrome reports an error and no end.
+    socket.onerror = ended
   }
 
   close() {

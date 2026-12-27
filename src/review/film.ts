@@ -94,7 +94,7 @@ export async function develop(
     const until = list[i + 1]?.at ?? end
     const last = i === list.length - 1
     // One that the next replaces at once is skipped.
-    if (!last && at - shownAt < STEP) {
+    if (!last && at - shownAt < STEP && until - at < STEP) {
       const before = pictures.at(-1)
       if (before) before.ms += until - at
       continue

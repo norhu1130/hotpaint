@@ -193,7 +193,7 @@ export class Meter {
   /** New styles can give a plain box a background, which makes it a target. */
   private heedStyles(): true {
     this.structureChanged = true
-    this.host.rules.changed = true
+    this.host.rules.touch()
     return true
   }
 

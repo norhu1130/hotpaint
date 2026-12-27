@@ -101,6 +101,7 @@ function read(): Reading {
     page: portable(frame.page!),
     outside: [...frame.outside!],
     animating: [...frame.animating!],
+    plain: [...frame.plain!],
     outline: outlineOf(document.body),
   }
 }

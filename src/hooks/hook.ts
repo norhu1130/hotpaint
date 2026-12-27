@@ -1,4 +1,4 @@
-import { deliver, findApp } from "./deliver"
+import { deliver, findApps } from "./deliver"
 import { reduceHook } from "./reduce"
 
 const STDIN_LIMIT = 16 * 1024 * 1024
@@ -35,7 +35,7 @@ async function main() {
   }
   const { env } = process
   const paths = [payload.cwd, payload.workspace_roots, payload.workspacePaths].flat()
-  const app = findApp([
+  const apps = findApps([
     env.CLAUDE_PROJECT_DIR,
     env.CURSOR_PROJECT_DIR,
     env.GEMINI_PROJECT_DIR,
@@ -43,12 +43,18 @@ async function main() {
     ...paths.filter((path): path is string => typeof path === "string"),
     process.cwd(),
   ])
-  if (!app) return
-  const { root, discovery } = app
   // The time this process began is the closest it gets to when the tool began or ended.
   const now = performance.timeOrigin
-  const event = reduceHook(payload, { root, ...discovery, now, agent, env })
-  if (event) await deliver(discovery, event)
+  await Promise.all(
+    apps.map(async ({ root, discovery }) => {
+      try {
+        const event = reduceHook(payload, { ...discovery, root, now, agent, env })
+        if (event) await deliver(discovery, event)
+      } catch {
+        // The other apps still have to hear of it.
+      }
+    }),
+  )
 }
 
 void main().then(quit, quit)

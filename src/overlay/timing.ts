@@ -11,6 +11,9 @@ export const FADE = 150
 export const SLOW_REACH = 300
 export const SLOW_ACT = 500
 
+/** One of several looks or texts that are played one after another. */
+export const STEP = 700
+
 /**
  * Waits that end within this many ms of each other, about a frame, end in the same task. On a
  * slow computer the cues of one edit begin some ms apart, because each of them measures first.

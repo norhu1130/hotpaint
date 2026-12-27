@@ -1,0 +1,71 @@
+name: Something does not work
+description: An edit is not shown, shown in the wrong place, or a command fails.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [documentation](https://hotpaint.dev/docs) covers the most common causes. Issues are public, so leave out secrets, prompts and private code.
+  - type: dropdown
+    id: area
+    attributes:
+      label: What is it about?
+      options:
+        - An edit is not shown
+        - An edit is shown in the wrong place or in a wrong way
+        - An edit has no name or the wrong one
+        - Setup or removal (init, doctor, remove)
+        - The dev server or the app itself
+        - hotpaint review or the GitHub Action
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: For an edit, say what the agent changed in the source, such as one class name. A short recording helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be repeated?
+      description: Best is a small public repository, or the steps from a new app.
+      placeholder: |
+        1. npm create vite@latest
+        2. npx hotpaint init
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of doctor
+      description: Run `npx hotpaint doctor` while the dev server is running.
+      render: text
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Decisions
+      description: For an edit, run `copy(document.querySelector("hotpaint-overlay").trail.join("\n"))` in the browser console and paste the result.
+      render: text
+  - type: input
+    id: app
+    attributes:
+      label: Framework and version
+      placeholder: Next.js 16, App Router, Tailwind 4
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent
+      placeholder: Claude Code, Codex, Cursor
+  - type: input
+    id: system
+    attributes:
+      label: Hotpaint, Node.js, browser and system
+      placeholder: hotpaint 1.0.0, Node.js 24, Chrome 145, macOS 27
+    validations:
+      required: true

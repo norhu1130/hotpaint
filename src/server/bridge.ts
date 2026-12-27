@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
+import type { Duplex } from "node:stream"
 import { WebSocketServer, type WebSocket } from "ws"
 import {
   MAX_EVENT_BYTES,
@@ -19,8 +20,14 @@ export type Bridge = {
   token: string
   /** Allow the page origin once Next.js has reported its real port. */
   setAppPort(port: number): void
+  /** Also allow the origins that pass. For pages that come from another server than the scripts. */
+  allowPages(test: (origin: string) => boolean): void
+  /** Connect a page whose request reached the dev server of the app instead of the bridge. */
+  connect(request: IncomingMessage, socket: Duplex, head: Buffer): void
   /** Look at a file now, before the page can change because of it. */
   check(path: string): void
+  /** Watch these folders next to the app from now on, in place of the ones before. */
+  watchOthers(folders: string[]): void
   /** Report a change of a UI file. The watcher does this. Tests call it directly. */
   publish(change: FileChange): void
   close(): Promise<void>
@@ -68,13 +75,17 @@ async function listen(server: Server): Promise<number> {
   return (server.address() as AddressInfo).port
 }
 
-/** `root` is the project to watch. Without it, changes come from `publish` only. */
-export async function startBridge(root?: string): Promise<Bridge> {
+/**
+ * `root` is the project to watch, and `others` are folders next to it. Without `root`, changes
+ * come from `publish` only.
+ */
+export async function startBridge(root?: string, others: string[] = []): Promise<Bridge> {
   const run = randomBytes(12).toString("base64url")
   const token = randomBytes(32).toString("base64url")
   const salt = randomBytes(9).toString("base64url")
   // Empty until the port is known, so early connections fail closed.
   let origins = new Set<string>()
+  let isPage: (origin: string) => boolean = () => false
   const tabs = new Set<WebSocket>()
   /** When a hook of each agent last reported, for `hotpaint doctor`. */
   const heard = new Map<string, number>()
@@ -117,17 +128,19 @@ export async function startBridge(root?: string): Promise<Bridge> {
     reply(202)
   }
 
-  server.on("upgrade", (request, socket, head) => {
+  const urlOf = (request: IncomingMessage) => new URL(request.url ?? "/", "http://127.0.0.1")
+  const refuse = (socket: Duplex) =>
+    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+
+  /** With the plugin twice in a config of Vite, every request comes twice. */
+  const taken = new WeakSet<Duplex>()
+  function connect(request: IncomingMessage, socket: Duplex, head: Buffer) {
+    if (taken.has(socket)) return
+    taken.add(socket)
     socket.on("error", () => socket.destroy())
-    const url = new URL(request.url ?? "/", "http://127.0.0.1")
-    const allowed =
-      url.pathname === "/v1/live" &&
-      url.searchParams.get("run") === run &&
-      origins.has(request.headers.origin ?? "")
-    if (!allowed) {
-      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
-      return
-    }
+    const origin = request.headers.origin ?? ""
+    const known = urlOf(request).searchParams.get("run") === run
+    if (!known || !(origins.has(origin) || isPage(origin))) return refuse(socket)
     sockets.handleUpgrade(request, socket, head, (tab) => {
       tabs.add(tab)
       tab.on("message", (data, binary) => {
@@ -140,11 +153,19 @@ export async function startBridge(root?: string): Promise<Bridge> {
       tab.on("error", () => tab.terminate())
       send(tab, { type: "hello", run, salt, seq: journal.seq })
     })
+  }
+  server.on("upgrade", (request, socket, head) => {
+    // Without this, a connection that breaks off would end the whole dev server.
+    socket.on("error", () => socket.destroy())
+    if (request.url?.split("?")[0] === "/v1/live") connect(request, socket, head)
+    else refuse(socket)
   })
 
   const port = await listen(server)
   const publish = (change: FileChange) => journal.publish(change)
-  const watching = root === undefined ? null : watchProject(root, publish)
+  const watchWith = (folders: string[]) =>
+    root === undefined ? null : watchProject(root, publish, folders)
+  let watching = watchWith(others)
 
   return {
     port,
@@ -153,7 +174,15 @@ export async function startBridge(root?: string): Promise<Bridge> {
     setAppPort(app) {
       origins = new Set([`http://localhost:${app}`, `http://127.0.0.1:${app}`])
     },
+    allowPages(test) {
+      isPage = test
+    },
+    connect,
     check: (path) => watching?.check(path),
+    watchOthers(folders) {
+      watching?.stop()
+      watching = watchWith(folders)
+    },
     publish,
     async close() {
       watching?.stop()

@@ -3,7 +3,9 @@ import { explainLayout, MOVE_THRESHOLD, rawChange, Tree, type Layout, type Raw }
 import { matchFrames, type Pair } from "./matcher"
 import {
   actionOf,
+  JOIN,
   PAGE_UID,
+  SWEEP_PROPERTIES,
   type Changes,
   type Frame,
   type Rect,
@@ -57,7 +59,7 @@ function lengthDelta(from: string, to: string): number | null {
   return delta
 }
 
-function styleActions(before: Snapshot, after: Snapshot): VisualAction[] {
+export function styleActions(before: Snapshot, after: Snapshot): VisualAction[] {
   // Hover, focus or press differences come from the user, not from an edit.
   if (before.interaction !== after.interaction) return []
   const actions: VisualAction[] = []
@@ -104,7 +106,7 @@ export function diffFrames(before: Frame, after: Frame): Changes {
   )
   const page = pageChange(before, after)
   dropInherited(tree, page)
-  const layout = explainLayout(tree, removed.length + inserted.length > 0)
+  const layout = explainLayout(tree, { removed, inserted })
 
   const result: Changes = [
     ...(page && page.actions.length > 0 ? [page] : []),
@@ -113,6 +115,7 @@ export function diffFrames(before: Frame, after: Frame): Changes {
       const { uid, before: from, after: to } = change
       return actions.length > 0 ? [{ uid, before: from, after: to, actions }] : []
     }),
+    ...repainted(before, after, removed, inserted),
     ...arrivals(before, removed, inserted),
     ...departures(after, removed, inserted),
     ...startedAnimations(before, after),
@@ -171,19 +174,66 @@ function layoutActions(change: Raw, { resized, moved, reflows }: Layout): Visual
   return actions
 }
 
-/** Scrolled out of view, past the limit or moved by an animation, so nothing is known of it. */
-const isUnknown = (frame: Frame, uid: string) =>
-  frame.outside?.has(uid) === true || frame.animating?.has(uid) === true
+/**
+ * On the page and not in the frame: scrolled out of view, past the limit, moved by an animation
+ * or a box that paints nothing.
+ */
+const isUnknown = (frame: Frame, item: Snapshot) =>
+  frame.outside?.has(item.uid) || frame.animating?.has(item.uid) || wasPlain(frame, item)
+
+/** Words for screen readers alone stand in a box of one pixel. A line is thin in one direction. */
+const isSeen = ({ rect: { width, height } }: Snapshot) =>
+  Math.min(width, height) > 0 && Math.max(width, height) > 1
 
 function outermost(items: Snapshot[]): Snapshot[] {
   const uids = new Set(items.map((item) => item.uid))
   return items.filter((item) => !item.ancestor || !uids.has(item.ancestor))
 }
 
+/**
+ * A box is followed only while it paints something. One that begins or ends to do so was there
+ * all the time and got another look.
+ */
+function repainted(
+  before: Frame,
+  after: Frame,
+  removed: Snapshot[],
+  inserted: Snapshot[],
+): TargetChange[] {
+  const change = (from: Snapshot, to: Snapshot): TargetChange[] => {
+    const actions = styleActions(from, to)
+    return actions.length > 0 ? [{ uid: to.uid, before: from, after: to, actions }] : []
+  }
+  return [
+    ...inserted.filter((it) => wasPlain(before, it)).flatMap((it) => change(bare(it), it)),
+    ...removed.filter((it) => wasPlain(after, it)).flatMap((it) => change(it, bare(it))),
+  ]
+}
+
+/** An element that got its first words is something new to look at, and does not count. */
+const wasPlain = (frame: Frame, { uid, text }: Snapshot) => text === "" && frame.plain?.has(uid)
+
+/** How a box looks that paints nothing. */
+const bare = (item: Snapshot): Snapshot => ({
+  ...item,
+  styles: {
+    ...item.styles,
+    backgroundColor: "rgba(0, 0, 0, 0)",
+    borderColor: "",
+    borderWidth: "0px",
+    boxShadow: "none",
+    sweep: item.styles.sweep
+      .split(JOIN)
+      .map((value, i) => (SWEEP_PROPERTIES[i] === "background-image" ? "none" : value))
+      .join(JOIN),
+  },
+})
+
 /** Elements that are new on the page, remounted ones left out. */
 function arrivals(before: Frame, removed: Snapshot[], inserted: Snapshot[]): TargetChange[] {
   const came = inserted.filter(
-    (item) => !isUnknown(before, item.uid) && !removed.some((old) => replaces(old, item)),
+    (item) =>
+      isSeen(item) && !isUnknown(before, item) && !removed.some((old) => replaces(old, item)),
   )
   return outermost(came).map((item) => only(item, { kind: "appear", uid: item.uid }))
 }
@@ -191,7 +241,8 @@ function arrivals(before: Frame, removed: Snapshot[], inserted: Snapshot[]): Tar
 /** Elements that are gone from the page, remounted ones left out. */
 function departures(after: Frame, removed: Snapshot[], inserted: Snapshot[]): TargetChange[] {
   const went = removed.filter(
-    (item) => !isUnknown(after, item.uid) && !inserted.some((fresh) => replaces(item, fresh)),
+    (item) =>
+      isSeen(item) && !isUnknown(after, item) && !inserted.some((fresh) => replaces(item, fresh)),
   )
   const byUid = new Map(removed.map((item) => [item.uid, item]))
   const isWithin = (item: Snapshot, outer: Snapshot) => {

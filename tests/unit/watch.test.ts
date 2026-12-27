@@ -1,7 +1,8 @@
-import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, expect, test } from "vitest"
+import { watchTree } from "../../src/server/tree"
 import { watchProject, type FileChange } from "../../src/server/watch"
 import { tempFolder } from "./folder"
 
@@ -38,6 +39,28 @@ test("a changed UI file is reported with what came and went", async () => {
     added: ["t:New words"],
   })
   expect(Math.abs(change!.at - Date.now())).toBeLessThan(2000)
+})
+
+test("folders outside of the app are watched when they are named, and once", async () => {
+  const top = tempFolder("templates")
+  for (const folder of ["frontend", "templates/shop"])
+    mkdirSync(join(top, folder), { recursive: true })
+  writeFileSync(
+    join(top, "templates/shop/home.html"),
+    "<h1>{% block title %}Old words{% endblock %}</h1>",
+  )
+  const seen: FileChange[] = []
+  const others = ["../templates", "../templates/shop", ".", "../nothing"]
+  stop = watchProject(join(top, "frontend"), (change) => seen.push(change), others).stop
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  writeFileSync(
+    join(top, "templates/shop/home.html"),
+    "<h1>{% block title %}New words{% endblock %}</h1>",
+  )
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  expect(seen).toMatchObject([
+    { file: "../templates/shop/home.html", removed: ["t:Old words"], added: ["t:New words"] },
+  ])
 })
 
 test("styles, new files and deleted files count, rewrites without a change do not", async () => {
@@ -128,7 +151,7 @@ test("packages of the same workspace are watched, others next to them are not", 
 
 test("a file that is too large to compare is still reported, every time", async () => {
   const { root, until } = await project()
-  const large = "x".repeat(600 * 1024)
+  const large = "x".repeat(9_000_000)
   writeFileSync(join(root, "app/page.tsx"), large)
   expect((await until(1))[0]).toMatchObject({ file: "app/page.tsx", removed: [], added: [] })
   writeFileSync(join(root, "app/page.tsx"), `${large}y`)
@@ -216,3 +239,27 @@ test("folders that are moved or made again are followed", async () => {
   rmSync(join(root, "app"), { recursive: true })
   expect((await until(7))[6]).toMatchObject({ removed: ["t:Deep words"] })
 })
+
+test.skipIf(process.getuid?.() === 0)(
+  "a folder that cannot be read does not stop the others",
+  async () => {
+    const top = tempFolder("locked")
+    for (const folder of ["data", "src"]) mkdirSync(join(top, folder))
+    chmodSync(join(top, "data"), 0)
+    const seen: string[] = []
+    const errors: unknown[] = []
+    const tree = watchTree(top, {
+      skip: () => false,
+      changed: (_, file) => seen.push(file),
+      failed: (error) => errors.push(error),
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    mkdirSync(join(top, "later"), { mode: 0 })
+    writeFileSync(join(top, "src/a.tsx"), "a")
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    tree.close()
+    for (const folder of ["data", "later"]) chmodSync(join(top, folder), 0o700)
+    expect(seen).toContain("src/a.tsx")
+    expect(errors).toHaveLength(1)
+  },
+)

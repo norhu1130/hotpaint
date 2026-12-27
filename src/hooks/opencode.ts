@@ -1,4 +1,4 @@
-import { deliver, findApp } from "./deliver"
+import { deliver, findApps } from "./deliver"
 import { reduceHook } from "./reduce"
 
 /** What is read of the events of OpenCode. Everything else in them is left alone. */
@@ -24,24 +24,22 @@ type Context = {
 
 /** A plugin runs inside OpenCode, so nothing here may throw. */
 async function report(folder: string | undefined, name: string, event: ToolEvent, input: unknown) {
-  try {
-    const now = Date.now()
-    const app = findApp([folder, process.cwd()])
-    if (!app) return
-    const payload = {
-      hook_event_name: name,
-      session_id: event.sessionID,
-      tool_use_id: event.id ?? event.callID,
-      tool_name: event.tool,
-      tool_input: input,
-      cwd: folder ?? app.root,
+  const now = Date.now()
+  for (const { root, discovery } of findApps([folder, process.cwd()]))
+    try {
+      const payload = {
+        hook_event_name: name,
+        session_id: event.sessionID,
+        tool_use_id: event.id ?? event.callID,
+        tool_name: event.tool,
+        tool_input: input,
+        cwd: folder ?? root,
+      }
+      const hook = reduceHook(payload, { ...discovery, root, now, agent: "opencode" })
+      if (hook) await deliver(discovery, hook)
+    } catch {
+      // OpenCode goes on as if this plugin was not there, and the other apps still hear of it.
     }
-    const context = { root: app.root, ...app.discovery, now, agent: "opencode" }
-    const hook = reduceHook(payload, context)
-    if (hook) await deliver(app.discovery, hook)
-  } catch {
-    // OpenCode goes on as if this plugin was not there.
-  }
 }
 
 /** The turn is over, or was stopped in the middle of a tool. */

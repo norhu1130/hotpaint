@@ -18,7 +18,7 @@ import {
 } from "./recipes"
 import type { Overlay, Stage } from "./root"
 import { playStyle, STYLE_DURATION } from "./style"
-import { EASE_BOTH, Clock } from "./timing"
+import { EASE_BOTH, STEP, Clock } from "./timing"
 import {
   crowdOf,
   followersOf,
@@ -78,10 +78,11 @@ function motionOf(items: Item[]): [number, number] {
 function durationOf({ change, label, brief }: Item): number {
   if (brief || !label) return HIGHLIGHT_DURATION
   const recipe = recipeOf(change)
-  if (recipe === "text") return textDuration(change.after.text)
+  const steps = (change.via?.length ?? 0) * STEP
+  if (recipe === "text") return textDuration(change.after.text) + steps
   if (recipe === "move") return MOVE_DURATION
   if (recipe === "restyle") return RESTYLE_DURATION
-  return recipe === "leave" || recipe === "standback" ? HIGHLIGHT_DURATION : STYLE_DURATION
+  return recipe === "leave" || recipe === "standback" ? HIGHLIGHT_DURATION : STYLE_DURATION + steps
 }
 
 type Cue = {

@@ -1,5 +1,5 @@
 import type { Pair } from "./matcher"
-import type { StyleName, TargetChange, VisualAction } from "./types"
+import type { Snapshot, StyleName, TargetChange, VisualAction } from "./types"
 
 /** An element that moved less than this has not visibly moved. */
 export const MOVE_THRESHOLD = 4
@@ -86,11 +86,12 @@ export type Layout = {
   reflows: Map<Raw, Raw[]>
 }
 
-/**
- * Which sizes and places were edited, and not merely the result of something else.
- * `structural` says that elements came or went, which pushes others around.
- */
-export function explainLayout(tree: Tree, structural: boolean): Layout {
+/** Elements that came or went, which pushes others around. */
+type Turnover = { removed: Snapshot[]; inserted: Snapshot[] }
+
+/** Which sizes and places were edited, and not merely the result of something else. */
+export function explainLayout(tree: Tree, turnover: Turnover): Layout {
+  const structural = turnover.removed.length + turnover.inserted.length > 0
   const direct = tree.all.filter((change) => change.actions.length > 0)
   const reflowed = new Set(direct.filter(relaysOut))
   const followsText = (change: Raw) =>
@@ -108,7 +109,8 @@ export function explainLayout(tree: Tree, structural: boolean): Layout {
       !movedWithParent(change, tree) &&
       ![...tree.ancestors(change)].some((parent) => resized.includes(parent)) &&
       !followsText(change) &&
-      !isPushed(change, tree, causes, structural),
+      !isPushed(change, tree, causes, structural) &&
+      !madeRoom(change, turnover),
   )
   const reflows = reflowsOf(movers)
   const rearranged = new Set([...reflows.values()].flat())
@@ -172,16 +174,35 @@ function isPushed(change: Raw, tree: Tree, causes: Raw[], structural: boolean): 
   )
 }
 
+/** The path of the box around the one that an element stands in. */
+const around = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf(">")))
+
+/**
+ * Next to an element that came or went, others move aside or into another row. They are its
+ * siblings, or each of them has a box of its own, as the links of a menu do.
+ */
+function madeRoom({ before, after }: Raw, { removed, inserted }: Turnover): boolean {
+  const isBeside = (item: Snapshot, one: Snapshot) =>
+    item.uid !== one.uid &&
+    (item.parentKey === one.parentKey ||
+      (item.tag === one.tag &&
+        around(item.parentKey) !== "" &&
+        around(item.parentKey) === around(one.parentKey)))
+  return (
+    inserted.some((item) => isBeside(item, after)) || removed.some((item) => isBeside(item, before))
+  )
+}
+
 /**
  * Whether a new width gets as far as the other element. It pushes sideways only where the
  * two branches meet, and a box on the way that kept its width stops it.
  */
 function reachesAcross(cause: Raw, change: Raw, tree: Tree): boolean {
   if (cause === change) return true
-  const around = new Set([change, ...tree.ancestors(change)])
+  const outer = new Set([change, ...tree.ancestors(change)])
   let branch = cause
   for (const parent of tree.ancestors(cause)) {
-    if (around.has(parent)) break
+    if (outer.has(parent)) break
     branch = parent
   }
   return Math.abs(branch.dw) >= 1

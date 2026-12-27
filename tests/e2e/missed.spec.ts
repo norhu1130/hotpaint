@@ -85,7 +85,7 @@ test("E57 edits on a page that nobody touches are offered again", async ({ app }
   await again(app).click()
   const samples = await rest(app, from)
   expect(samples.some((s) => s.marked === "A line below everything")).toBe(true)
-  expect(samples.every((s) => s.marked !== "First draft")).toBe(true)
+  expect(samples.some((s) => s.marked === "First draft")).toBe(true)
   await expect(app.page.locator("#below")).toBeInViewport()
   const outline = samples.findLast((s) => s.outline)!
   expect(Math.abs(outline.outline!.y + 3 - outline.live.below!.y)).toBeLessThan(2)
@@ -155,6 +155,138 @@ test("E61 an edit of another page is offered on the way there", async ({ app }) 
   const text = (await app.page.getByText("This page was edited from afar.").boundingBox())!
   const outline = samples.findLast((s) => s.outline)!
   expect(Math.abs(outline.outline!.y + 3 - text.y)).toBeLessThan(2)
+  await expect(show(app)).toBeHidden()
+})
+
+/** Edits one after another behind a hidden tab, each of which reaches the page. */
+async function rewriteBehind(app: App, from: string, steps: string[], read: () => Promise<string>) {
+  await app.open("/live")
+  await app.turn("hidden")
+  let last = from
+  for (const step of steps) {
+    await write(app, [last, step])
+    await expect.poll(read).toBe(step)
+    last = step
+  }
+  // Until the edit has been noted. No cue is drawn that could be waited for.
+  await app.page.waitForTimeout(500)
+  await app.turn("visible")
+  await expect(show(app)).toHaveText("Show 1 missed edit")
+  await rest(app, 0)
+  const start = (await app.samples()).length
+  await show(app).click()
+  return rest(app, start)
+}
+
+test("E86 the texts between the first and the last are typed as well", async ({ app }) => {
+  const words = async () => (await app.page.locator("#below").textContent())!.trim()
+  const steps = ["First draft", "A better second draft", "Final words"]
+  const samples = await rewriteBehind(app, "A line below everything", steps, words)
+  const marked = samples.flatMap((s) => s.marked ?? [])
+  expect(marked.filter((text, i) => text !== marked[i - 1])).toEqual([
+    "A line below everything",
+    "First draft",
+    "A better second draft",
+  ])
+  expect(await words()).toBe("Final words")
+  expect(await app.page.evaluate(() => document.getAnimations().length)).toBe(0)
+})
+
+test("E87 the styles between the first and the last are shown as well", async ({ app }) => {
+  const color = () =>
+    app.page.locator("#card").evaluate((card) => {
+      const [r, g, b] = getComputedStyle(card).backgroundColor.match(/\d+/g)!.map(Number)
+      return `#${[r, g, b].map((part) => part!.toString(16).padStart(2, "0")).join("")}`
+    })
+  const samples = await rewriteBehind(app, "#eeeeee", ["#ff0000", "#0000ff"], color)
+  const colors = samples.map((s) => s.cardColor)
+  const [grey, red, blue] = ["rgb(238, 238, 238)", "rgb(255, 0, 0)", "rgb(0, 0, 255)"]
+  // It stays on each of them for a while, and in this order.
+  expect(colors.filter((value) => value === red).length).toBeGreaterThan(3)
+  expect(colors.indexOf(grey)).toBeLessThan(colors.indexOf(red))
+  expect(colors.lastIndexOf(red)).toBeLessThan(colors.lastIndexOf(blue))
+  expect(samples.some((s) => s.note.startsWith("fill"))).toBe(true)
+  expect(await app.page.evaluate(() => document.getAnimations().length)).toBe(0)
+})
+
+/** Opens the page with styles, and goes back home without loading anything anew. */
+async function leaveStyles(app: App) {
+  await app.open("/")
+  await app.page.getByRole("link", { name: "Styles" }).click()
+  await expect(app.page.locator("h2")).toBeVisible()
+  await app.baseline()
+  await app.page.goBack()
+  await expect(app.page.locator("h1")).toBeVisible()
+  await app.baseline()
+}
+
+/** Edits a page while another one is open, goes there and plays the one missed edit. */
+async function styleElsewhere(app: App, seen: boolean, edit: () => Promise<void>) {
+  if (seen) await leaveStyles(app)
+  else await app.open("/")
+  await edit()
+  // Longer than the page looks for a trace of the edit on it.
+  await app.page.waitForTimeout(4500)
+  await expect(show(app)).toBeHidden()
+  await app.page.getByRole("link", { name: "Styles" }).click()
+  await expect(show(app)).toHaveText("Show 1 missed edit")
+  // The frames of the arrival must not count as those of the replay.
+  await app.page.waitForTimeout(600)
+  const from = (await app.samples()).length
+  await show(app).click()
+  return rest(app, from)
+}
+const STYLES = "app/styles/page.tsx"
+
+test("E88 a class edited on a page that was left is replayed there", async ({ app }) => {
+  const samples = await styleElsewhere(app, true, () =>
+    app.rewrite(STYLES, ["bg-neutral-900", "bg-blue-600"]),
+  )
+  expect(samples.some((s) => s.note.startsWith("fill"))).toBe(true)
+  expect(samples.some((s) => s.tag?.startsWith("Claude"))).toBe(true)
+})
+
+test("E89 a stylesheet edited for a page that was left is replayed there", async ({ app }) => {
+  const samples = await styleElsewhere(app, true, () =>
+    app.rewrite("app/styles/card.module.css", ["#171717", "#dc2626"]),
+  )
+  expect(samples.some((s) => s.note.startsWith("text color"))).toBe(true)
+  // The copy over the heading begins in the old color.
+  expect(samples.some((s) => s.lineColor === "rgb(23, 23, 23)")).toBe(true)
+})
+
+test("E90 a class edited on a page that was never open is pointed out", async ({ app }) => {
+  const samples = await styleElsewhere(app, false, () =>
+    app.rewrite(STYLES, ["bg-neutral-900", "bg-blue-600"]),
+  )
+  const button = (await app.page.getByRole("button", { name: "Tailwind action" }).boundingBox())!
+  const outline = samples.findLast((s) => s.outline)!
+  expect(Math.abs(outline.outline!.y + 3 - button.y)).toBeLessThan(2)
+})
+
+test("E91 a page that an edit did not touch is not offered for it", async ({ app }) => {
+  await leaveStyles(app)
+  // The page that was left has these names as well, and had them before.
+  await write(app, ['id="after"', 'id="after" className="mt-10 flex justify-start"'])
+  await app.page.waitForTimeout(4500)
+  await app.page.getByRole("link", { name: "Styles" }).click()
+  await expect(app.page.locator("h2")).toBeVisible()
+  // Longer than the offer would take to appear.
+  await app.page.waitForTimeout(3000)
+  await expect(show(app)).toBeHidden()
+})
+
+test("E92 a style of your own is not offered as one of an agent", async ({ app }) => {
+  await leaveStyles(app)
+  // No hook tells of this one, so it is the developer's.
+  app.write("app/styles/card.module.css", ["#171717", "#dc2626"])
+  await app.page.waitForTimeout(1500)
+  await app.rewrite("app/globals.css", ["@layer base {", ".nobody { color: red; }\n@layer base {"])
+  await app.page.waitForTimeout(4500)
+  await app.page.getByRole("link", { name: "Styles" }).click()
+  await expect(app.page.locator("h2")).toHaveCSS("color", "rgb(220, 38, 38)")
+  // Longer than the offer would take to appear.
+  await app.page.waitForTimeout(3000)
   await expect(show(app)).toBeHidden()
 })
 

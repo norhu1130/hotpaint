@@ -18,6 +18,8 @@ export type Reading = {
   page: Snapshot
   outside: string[]
   animating: string[]
+  /** Boxes that paint nothing. */
+  plain: string[]
   outline: Branch
 }
 
@@ -36,6 +38,7 @@ function frameOf(reading: Reading, rename: (uid: string) => string = (uid) => ui
   frame.page = reading.page
   frame.outside = new Set(reading.outside.map(rename))
   frame.animating = new Set(reading.animating.map(rename))
+  frame.plain = new Set(reading.plain.map(rename))
   return frame
 }
 

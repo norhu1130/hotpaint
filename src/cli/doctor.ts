@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { isLive, readDiscovery, readStatus } from "../server/discovery"
+import { targetsAbove } from "./above"
 import { CLAUDE, TARGETS, titleOf, usedAgents, type Target } from "./agents"
 import { appOf } from "./frameworks"
 import { hooksDisabled } from "./init"
@@ -70,8 +71,15 @@ export async function doctor(root: string): Promise<boolean> {
   const left = checkAgents(root, report, init, status)
   if (left.length > 0)
     report.open(
-      `Not set up: ${left.join(", ")}`,
+      `Found on this computer and not set up: ${left.join(", ")}`,
       `If you use one of them here: \`${init} --agents <name>\`.`,
+    )
+
+  const above = targetsAbove(root)
+  if (above.length > 0 && !above.some(({ target }) => stateOf(root, target) === "ready"))
+    report.open(
+      "Agents that you start at the top of the repository are not connected",
+      `Run \`${init}\` to connect them.`,
     )
 
   console.log("\nDev server")
@@ -92,6 +100,9 @@ export async function doctor(root: string): Promise<boolean> {
   return broken === 0
 }
 
+const stateOf = (root: string, target: Target) =>
+  hookState(target, readText(join(root, target.file)))
+
 type Status = NonNullable<Awaited<ReturnType<typeof readStatus>>>
 
 /** Returns the names of the agents that are used here and not connected. */
@@ -102,7 +113,7 @@ function checkAgents(root: string, report: Report, init: string, status: Status 
   for (const target of TARGETS) {
     const title = titleOf(target)
     const add = `Run \`${init} --agents ${target.id}\`.`
-    const state = hookState(target, readText(join(root, target.file)))
+    const state = stateOf(root, target)
     if (state === "ready") checkConnected(root, report, target, status)
     else if (state === "outdated")
       report.bad(`${title}: hooks are incomplete or of an earlier version`, add)

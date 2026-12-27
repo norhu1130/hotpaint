@@ -125,10 +125,14 @@ export function noteOf(
   const action = styles.find((style) => familyOf(style.property) === recipe) ?? styles[0]
   if (!action) return null
   const { property, from, to } = action
+  const via = (change.via ?? []).map((look) => look.styles[property])
+  const values = [from, ...via, to].filter((value, i, all) => value !== all[i - 1])
   const name = memberOf(property, from, to)
   if (JOINED[property] || property === "transform" || property === "source") return [name]
-  if (COLORS.has(property) && ONE_COLOR.test(from) && ONE_COLOR.test(to))
-    return [name, { color: from }, "→", { color: to }]
-  const [a, b] = [short(property, from), short(property, to)]
-  return a.length <= MAX_VALUE && b.length <= MAX_VALUE && a && b ? [`${name} ${a} → ${b}`] : [name]
+  if (COLORS.has(property) && values.every((value) => ONE_COLOR.test(value)))
+    return [name, ...values.flatMap((color, i) => (i > 0 ? ["→", { color }] : [{ color }]))]
+  const words = values.map((value) => short(property, value))
+  return words.every((word) => word !== "" && word.length <= MAX_VALUE)
+    ? [`${name} ${words.join(" → ")}`]
+    : [name]
 }

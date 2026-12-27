@@ -144,12 +144,16 @@ export type VisualAction =
   /** Several children of one container moved. Attached to the first of them. */
   | { kind: "reflow"; uid: string; items: { uid: string; from: Rect; to: Rect }[] }
 
+export type Look = Pick<Snapshot, "text" | "styles">
+
 /** Everything that happened to one element in one revision. */
 export type TargetChange = {
   uid: string
   before: Snapshot
   after: Snapshot
   actions: VisualAction[]
+  /** How it looked in between, when several edits are played as one. */
+  via?: Look[]
 }
 
 type ActionOf<Kind extends VisualAction["kind"]> = Extract<VisualAction, { kind: Kind }>
@@ -182,6 +186,8 @@ export type Frame = Map<string, Snapshot> & {
   outside?: Set<string>
   /** Left out because a page animation is running on them. */
   animating?: Set<string>
+  /** Boxes that paint nothing and are not followed for that reason. */
+  plain?: Set<string>
   /** Styles of `body`. */
   page?: Snapshot
 }

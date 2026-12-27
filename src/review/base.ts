@@ -50,7 +50,7 @@ export function findBase(root: string, given: string | undefined): Base {
     throw new UserError(
       `${ref} and this branch have no common commit here. In a shallow clone, fetch the history first.`,
     )
-  const open = git(root, ["status", "--porcelain", "--", "."])
+  const open = git(root, ["status", "--porcelain"])
   if (commit === git(root, ["rev-parse", "HEAD"]) && open === "")
     throw new UserError(`Nothing differs from ${ref}.`)
   return { commit: git(root, ["rev-parse", "--short", commit])!, ref }

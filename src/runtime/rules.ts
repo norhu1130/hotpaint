@@ -1,5 +1,7 @@
 const MAX_RULES = 20_000
 const MAX_CHANGED = 200
+/** How long elements may wait for the class names of a new stylesheet. */
+const MAX_BETWEEN = 2000
 /** A rule for the pointer or the keyboard changes nothing until the user acts. */
 const INTERACTIVE = /:(hover|focus|focus-visible|focus-within|active|visited|target)\b/
 
@@ -46,7 +48,7 @@ function changedSelectors(before: Map<string, string>, after: Map<string, string
  * it, whose color or font it inherits. A selector that applies to most of the page, such as
  * `*` or `:root`, says nothing about where the change is.
  */
-function ruleMatcher(
+export function ruleMatcher(
   selectors: string[],
   elements: Element[],
 ): (element: Element) => Element | null {
@@ -74,23 +76,61 @@ function ruleMatcher(
   }
 }
 
+const CLASS = /\.((?:\\.|[\w-]|[^\0-\x7f])+)/g
+
+/** The classes that rules are about, as they stand in the selectors. */
+const classesOf = (rules: Map<string, string>) =>
+  new Set([...rules.keys()].flatMap((selector) => selector.match(CLASS) ?? []))
+
+/**
+ * Whether the rules of a class that is in use have gone while another class came that nobody
+ * has yet. CSS Modules and Tailwind do this for a moment: the new stylesheet is there before
+ * the elements have their new class names, and stand without any style.
+ */
+export function isBetween(
+  before: Map<string, string>,
+  after: Map<string, string>,
+  isUsed: (selector: string) => boolean,
+): boolean {
+  const old = classesOf(before)
+  const now = classesOf(after)
+  const gone = [...old].filter((name) => !now.has(name))
+  if (gone.length === 0 || !gone.some(isUsed)) return false
+  return [...now].some((name) => !old.has(name) && !isUsed(name))
+}
+
 /** The style rules of the page before and after an edit. */
 export class StyleRules {
   /** A stylesheet came, went or was rewritten since the rules were read. */
-  changed = true
+  private changed = true
+  private changedAt = 0
+  /** When the stylesheet changed for whose class names the elements are waited for. */
+  waitingSince: number | null = null
   /** As they were before the first open edit. */
   private before: Map<string, string> | null = null
+  openedAt = 0
+  /** As they were when the elements last had the class names for them. */
+  private matching: Map<string, string> | null = null
   /** As they were when no edit was open. */
-  private settled: Map<string, string> | null = null
+  settled: Map<string, string> | null = null
+
+  touch() {
+    this.changed = true
+    this.changedAt = performance.now()
+  }
 
   /** An edit begins. `early` says that the page may have changed before it was announced. */
   open(early: boolean) {
-    this.before ??= (early && this.changed ? this.settled : null) ?? readRules()
+    if (this.before) return
+    this.before = (early && this.changed ? this.settled : null) ?? readRules()
+    this.openedAt = performance.now()
   }
 
   /** No edit is open any more. */
   close() {
     this.before = null
+    this.matching = null
+    this.waitingSince = null
   }
 
   /** Reading every rule takes a moment, so it is done only after a stylesheet changed. */
@@ -100,10 +140,31 @@ export class StyleRules {
     this.settled = readRules()
   }
 
+  /** The page is between two stylesheets, and what it looks like now is on nobody's mind. */
+  get between(): boolean {
+    if (!this.before || !this.changed) return false
+    if (performance.now() - this.changedAt > MAX_BETWEEN) return false
+    const now = readRules()
+    const between = isBetween(this.matching ?? this.before, now, (selector) => {
+      try {
+        return document.querySelector(selector) !== null
+      } catch {
+        return false
+      }
+    })
+    this.waitingSince = between ? this.changedAt : null
+    if (!between) this.matching = now
+    return between
+  }
+
+  /** Selectors of the rules that changed since `open`, or since they read as given. */
+  selectorsSince(before = this.before): string[] {
+    return before ? changedSelectors(before, readRules()) : []
+  }
+
   /** Finds the element to which a rule applies that changed since `open`. Null without one. */
   changes(elements: () => Element[]): ((element: Element) => Element | null) | null {
-    if (!this.before) return null
-    const selectors = changedSelectors(this.before, readRules())
+    const selectors = this.selectorsSince()
     return selectors.length > 0 ? ruleMatcher(selectors, elements()) : null
   }
 }

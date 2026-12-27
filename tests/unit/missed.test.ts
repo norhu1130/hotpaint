@@ -35,14 +35,25 @@ const about = (change: TargetChange, over: Partial<MissedEdit> = {}): MissedEdit
 })
 
 describe("edits nobody saw", () => {
-  test("several edits of one place are one, from the first look to the last", () => {
+  test("several edits of one place are one, with the looks in between", () => {
     const missed = new Missed()
     missed.add(about(text(a, b)))
     missed.add(about(text(b, c)))
+    missed.add(about(text(c, snap("a", { text: "Four" }))))
     expect(missed.count("/").certain).toBe(1)
-    expect(missed.take("/")!.change.actions).toEqual([
-      { kind: "text", uid: "a", before: "One", after: "Three" },
-    ])
+    const { change } = missed.take("/")!
+    expect(change.actions).toEqual([{ kind: "text", uid: "a", before: "One", after: "Four" }])
+    expect(change.via!.map((look) => look.text)).toEqual(["Two", "Three"])
+  })
+
+  test("only the newest looks in between are kept, also through a reload and a replay", () => {
+    const missed = new Missed()
+    const items = ["1", "2", "3", "4", "5", "6"].map((name) => snap("a", { text: name }))
+    items.slice(1).forEach((item, i) => missed.add(about(text(items[i]!, item))))
+    const after = new Missed()
+    after.restore(JSON.parse(JSON.stringify(missed.save())))
+    const { change } = rebase(after.take("/")!.change, items.at(-1)!)
+    expect(change.via!.map((look) => look.text)).toEqual(["3", "4", "5"])
   })
 
   test("an edit that was taken back is not worth a look", () => {

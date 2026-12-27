@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest"
 import { diffFrames, foldChange, onlyDigitsDiffer } from "../../src/runtime/diff"
 import type { Frame, Snapshot } from "../../src/runtime/types"
-import { frame, rect, snap } from "./frames"
+import { frame, rect, snap, stylesOf } from "./frames"
 
 const styles = (over: Partial<Snapshot["styles"]>) => ({ ...snap("").styles, ...over })
 const summary = (before: Snapshot[], after: Snapshot[]) =>
@@ -250,6 +250,36 @@ describe("recipes", () => {
     expect(kinds([box, fresh], [box], [{}, { animating: new Set(["fresh"]) }])).toEqual([
       ["fresh", "standback"],
     ])
+  })
+  test("a box that begins or ends to paint was there before", () => {
+    const box = snap("a", { tag: "div", styles: stylesOf({ backgroundColor: "rgb(1, 2, 3)" }) })
+    const without = Object.assign(frame(), { plain: new Set(["a"]) })
+    const [painted, ...more] = diffFrames(without, frame(box))
+    expect(more).toEqual([])
+    const clear = "rgba(0, 0, 0, 0)"
+    const fill = { kind: "style", uid: "a", property: "backgroundColor" }
+    expect(painted!.actions).toContainEqual({ ...fill, from: clear, to: "rgb(1, 2, 3)" })
+    const [cleared] = diffFrames(frame(box), without)
+    expect(cleared!.actions).toContainEqual({ ...fill, from: "rgb(1, 2, 3)", to: clear })
+    // Its first words are new.
+    const [worded] = diffFrames(without, frame({ ...box, text: "Hello" }))
+    expect(worded!.actions[0]!.kind).toBe("appear")
+  })
+  test("a list that is made anew and moves is no new list", () => {
+    const list = (ids: string[], y: number) =>
+      ids.map((uid, slot) => snap(uid, { tag: "li", slot, rect: rect(slot * 40, y, 32, 32) }))
+    const all = kinds(list(["a", "b", "c"], 0), list(["d", "e", "f"], 20)).map(([, kind]) => kind)
+    expect(all).not.toContain("appear")
+    expect(all).not.toContain("leave")
+    const more = kinds(list(["a", "b"], 0), list(["d", "e", "f"], 20)).map(([, kind]) => kind)
+    expect(more).toContain("appear")
+  })
+  test("words that only a screen reader sees do not come or go", () => {
+    const hidden = snap("s", { tag: "span", text: "Settings", rect: rect(9, 9, 1, 1) })
+    expect(kinds([box], [box, hidden])).toEqual([])
+    const line = snap("hr", { tag: "hr", parentKey: "main:0", rect: rect(0, 60, 800, 1) })
+    expect(kinds([box], [box, line])).toEqual([["hr", "appear"]])
+    expect(kinds([box, line], [box])).toEqual([["hr", "leave"]])
   })
   test("only the outermost of nested new elements is reported", () => {
     const card = snap("card", { tag: "section", parentKey: "main:0", rect: rect(0, 100, 400, 200) })

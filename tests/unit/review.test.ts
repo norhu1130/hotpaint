@@ -1,9 +1,15 @@
 // @vitest-environment node
+import { spawnSync } from "node:child_process"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { describe, expect, test } from "vitest"
 import { align, type Branch } from "../../src/review/align"
 import { compare, describe as inWords, stepsOf, type Reading } from "../../src/review/compare"
+import { findBase } from "../../src/review/base"
+import { develop } from "../../src/review/film"
 import { animate } from "../../src/review/webp"
 import type { Snapshot } from "../../src/runtime/types"
+import { tempFolder } from "./folder"
 import { stylesOf } from "./frames"
 
 type Node = {
@@ -13,33 +19,39 @@ type Node = {
   y?: number
   style?: Partial<Snapshot["styles"]>
   inside?: Node[]
+  /** It paints nothing. */
+  plain?: boolean
+  x?: number
 }
 
 /** One load of a page. Every load numbers its elements anew, as a browser would. */
 function load(nodes: Node[], first = 1): Reading {
   let count = first
   const elements: Snapshot[] = []
+  const plain: string[] = []
   const visit = (node: Node, slot: number, parentKey: string, ancestor?: string): Branch => {
     const uid = `n${count++}`
     const { tag, text = "", id = "", inside = [] } = node
-    const rect = { x: 0, y: node.y ?? elements.length * 40, width: 300, height: 30 }
-    elements.push({
-      uid,
-      tag,
-      text,
-      domId: id || undefined,
-      parentKey,
-      ancestor,
-      neighbors: "|",
-      slot,
-      rect,
-      scroll: { x: 0, y: 0 },
-      pinned: false,
-      styles: stylesOf(node.style),
-      interaction: "",
-      visible: true,
-      revision: 0,
-    })
+    const rect = { x: node.x ?? 0, y: node.y ?? elements.length * 40, width: 300, height: 30 }
+    if (node.plain) plain.push(uid)
+    else
+      elements.push({
+        uid,
+        tag,
+        text,
+        domId: id || undefined,
+        parentKey,
+        ancestor,
+        neighbors: "|",
+        slot,
+        rect,
+        scroll: { x: 0, y: 0 },
+        pinned: false,
+        styles: stylesOf(node.style),
+        interaction: "",
+        visible: true,
+        revision: 0,
+      })
     const key = `${parentKey}>${tag}:${slot}`
     const children = inside.map((child, i) => visit(child, i, key, uid))
     return { uid, tag, id, classes: "", text, inside: children }
@@ -51,6 +63,7 @@ function load(nodes: Node[], first = 1): Reading {
     page,
     outside: [],
     animating: [],
+    plain,
     outline: { uid: "n0", tag: "body", id: "", classes: "", text: "", inside },
   }
 }
@@ -138,6 +151,66 @@ describe("compare", () => {
       "<article>: padding 8px → 24px (and 2 more)",
     ])
   })
+})
+
+test("a box that got a fill was there before", () => {
+  const box = (own: Partial<Node>): Node => ({
+    tag: "div",
+    inside: [{ tag: "p", text: "In" }],
+    ...own,
+  })
+  const filled = box({ style: { backgroundColor: "rgb(1, 2, 3)" } })
+  const words = changesOf([box({ plain: true })], [filled])
+  expect(words.join()).toContain("fill")
+  expect(words.join()).not.toMatch(/added|removed/)
+})
+
+test("a new link in a menu moves nothing but makes room", () => {
+  const menu = (...names: string[]): Node[] => [
+    {
+      tag: "ul",
+      y: 0,
+      inside: names.map((text, i) => ({
+        tag: "li",
+        plain: true,
+        inside: [{ tag: "a", text, x: i * 320, y: 0 }],
+      })),
+    },
+  ]
+  expect(changesOf(menu("Home", "Prices"), menu("Home", "Docs", "Prices"))).toEqual([
+    "<a> “Docs”: added",
+  ])
+})
+
+test("work in another folder of the repository counts as a difference", () => {
+  const top = tempFolder("base")
+  for (const folder of ["apps/web", "packages/ui"]) {
+    mkdirSync(join(top, folder), { recursive: true })
+    writeFileSync(join(top, folder, "a.txt"), "a")
+  }
+  const git = (...args: string[]) =>
+    spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: top })
+  git("init", "-qb", "main")
+  git("add", "-A")
+  git("commit", "-qm", "a")
+  const app = join(top, "apps/web")
+  expect(() => findBase(app, undefined)).toThrow(/Nothing differs/)
+  writeFileSync(join(top, "packages/ui/a.txt"), "b")
+  expect(findBase(app, undefined).ref).toBe("main")
+})
+
+test("the last picture before a pause is shown for that pause", async () => {
+  const shown: string[] = []
+  const run = (code: string) => {
+    const data = /painter\.next\("(.*)"\)/.exec(code)?.[1]
+    if (!data) return Promise.resolve(0)
+    shown.push(data)
+    return Promise.resolve(null)
+  }
+  const shots = [0, 10, 20, 30, 800].map((at) => ({ data: `at ${at}`, at }))
+  const film = { shots, start: 0, end: 900 }
+  await develop({ run } as never, film, { width: 1, height: 1 }).catch(() => {})
+  expect(shown).toEqual(["at 0", "at 30", "at 800"])
 })
 
 describe("animate", () => {

@@ -1,4 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createServer, get } from "node:http"
+import type { AddressInfo } from "node:net"
 import { join } from "node:path"
 import { expect } from "@playwright/test"
 import { App } from "./app"
@@ -33,6 +35,15 @@ for (const { name, APP, css, keeps } of APPS)
     const hotpaint = (...args: string[]) => run(dir, "npm", ["exec", "--", "hotpaint", ...args])
     const start = (...args: string[]) =>
       serve(dir, "npm", ["run", "dev", "--", "--port", "0", ...args])
+
+    /** Writes the config and waits until Vite is there again. Meanwhile it can lose a request or Ctrl+C. */
+    const configure = async (config: string) => {
+      const restarts = () => server.output().split("server restarted").length
+      const before = restarts()
+      writeFileSync(join(dir, "vite.config.ts"), config)
+      await expect.poll(restarts).toBeGreaterThan(before)
+      await expect(() => fetch(server.url)).toPass()
+    }
 
     test.beforeAll(async () => {
       dir = join(WORK, `vite ${name} ${test.info().workerIndex}`)
@@ -143,6 +154,53 @@ for (const { name, APP, css, keeps } of APPS)
       server = await start()
     })
 
+    for (const passes of [false, true])
+      test(`V6 a backend serves the page${passes ? " and passes on the scripts of Vite" : ""}`, async ({
+        page,
+      }) => {
+        const vite = new URL(server.url).origin
+        // Like Rails, which passes on requests and no sockets.
+        const scripts = passes ? "" : vite
+        const backend = createServer((request, response) => {
+          if (request.url !== "/") {
+            // Without a connection that is kept, which can be one to the server before a restart.
+            const passed = get(vite + request.url, { agent: false }, (answer) => {
+              response.writeHead(answer.statusCode!, answer.headers)
+              answer.pipe(response)
+            })
+            return passed.on("error", () => response.destroy())
+          }
+          response.writeHead(200, {
+            "content-type": "text/html",
+            "content-security-policy":
+              `default-src 'none'; style-src 'unsafe-inline'; connect-src ${vite.replace("http", "ws")}; ` +
+              `script-src 'nonce-n' ${scripts || "'self'"}`,
+          })
+          response.end(pageOf(read("index.html"), scripts, name === "react"))
+        }).listen(0, "localhost")
+        await new Promise((resolve) => backend.once("listening", resolve))
+        const { port } = backend.address() as AddressInfo
+        const config = read("vite.config.ts")
+        if (passes) {
+          // Vite needs to be told as well, or its own updates never arrive.
+          const direct = `server: { hmr: { clientPort: ${new URL(vite).port} } },\n  plugins:`
+          await configure(config.replace("plugins:", direct))
+        }
+        try {
+          const app = new App(dir, { ...server, url: `http://localhost:${port}` }, page)
+          await app.open()
+          await app.edit(APP, "Open until three", "Open until four")
+          const samples = await app.playback()
+          expect(samples.some((s) => s.tag?.startsWith("Claude"))).toBe(true)
+          expect(samples.some((s) => s.marked === "Open until three")).toBe(true)
+          app.restore()
+        } finally {
+          backend.closeAllConnections()
+          backend.close()
+          if (passes) await configure(config)
+        }
+      })
+
     // Last, because Hotpaint is gone from the app afterwards.
     test("V4 doctor, a production build and removal", async () => {
       const doctor = hotpaint("doctor")
@@ -167,4 +225,44 @@ for (const { name, APP, css, keeps } of APPS)
       server = await start()
       expect((await (await fetch(server.url)).text()).includes("hotpaint")).toBe(false)
     })
+
+    test("V7 a config that is a function, with a list by name", async ({ page }) => {
+      await server.stop()
+      const plugins = /plugins: (\[.*\])/.exec(before.config!)![1]!
+      const own = before
+        .config!.replace(/export default [^]*/, "")
+        .concat(
+          `export default defineConfig(({ mode }) => {\n  const plugins = ${plugins}\n` +
+            "  return { define: { MODE: JSON.stringify(mode) }, plugins }\n})\n",
+        )
+      writeFileSync(join(dir, "vite.config.ts"), own)
+      const init = ["hotpaint", "init", "--from", TARBALL, "--agents", "claude"]
+      mustRun(dir, "npm", ["exec", "--yes", "--package", TARBALL, "--", ...init])
+      expect(read("vite.config.ts")).toContain("export default hotpaint.wrap(viteConfig)")
+      server = await start()
+      const app = new App(dir, server, page)
+      await app.open()
+      await app.edit(APP, "Open until three", "Open until four")
+      expect((await app.playback()).some((s) => s.marked === "Open until three")).toBe(true)
+      app.restore()
+      await server.stop()
+      const removed = hotpaint("remove")
+      expect(removed.status, removed.output).toBe(0)
+      expect(read("vite.config.ts")).toBe(own)
+    })
   })
+
+/** The page as a template of Django, Rails or Laravel has it: with the scripts of Vite by address. */
+function pageOf(html: string, vite: string, isReact: boolean): string {
+  const refresh = `<script type="module" nonce="n">
+    import refresh from "${vite}/@react-refresh"
+    refresh.injectIntoGlobalHook(window)
+    window.$RefreshReg$ = () => {}
+    window.$RefreshSig$ = () => (type) => type
+    window.__vite_plugin_react_preamble_installed__ = true
+  </script>`
+  const client = `<script type="module" src="${vite}/@vite/client"></script>`
+  return html
+    .replace("</head>", () => `${isReact ? refresh : ""}${client}</head>`)
+    .replace('src="/src/', `src="${vite}/src/`)
+}

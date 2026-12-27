@@ -1,5 +1,5 @@
 import { centerOf } from "./css"
-import type { Frame, Snapshot } from "./types"
+import type { Frame, Rect, Snapshot } from "./types"
 
 const MIN_SCORE = 6
 const MIN_MARGIN = 2
@@ -125,6 +125,35 @@ function handedDown(before: Frame, after: Frame): Pair[] {
   return [...pairs].map(([old, now]) => ({ before: old, after: now }))
 }
 
+const overlap = (a: Rect, b: Rect) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+/**
+ * A page that makes a part of itself anew has as many elements of each kind in the same parent
+ * as before. Each of them is the one that stood in the same place, as long as it still covers
+ * a part of it. Look-alikes that went further could be any of them.
+ */
+function remade(olds: Set<Snapshot>, news: Set<Snapshot>): Pair[] {
+  const byRow = (items: Set<Snapshot>) => {
+    const rows = new Map<string, Snapshot[]>()
+    for (const item of items) {
+      const row = `${item.parentKey}>${item.tag}`
+      rows.set(row, [...(rows.get(row) ?? []), item])
+    }
+    return rows
+  }
+  const now = byRow(news)
+  return [...byRow(olds)].flatMap(([row, before]) => {
+    const after = now.get(row) ?? []
+    const isSame = (item: Snapshot, i: number) =>
+      after[i]!.slot === item.slot &&
+      after[i]!.text === item.text &&
+      overlap(item.rect, after[i]!.rect)
+    if (before.length !== after.length || !before.every(isSame)) return []
+    return before.map((item, i) => ({ before: item, after: after[i]! }))
+  })
+}
+
 /** One-to-one matching. Uncertain elements stay unmatched instead of being guessed. */
 export function matchFrames(before: Frame, after: Frame): MatchResult {
   const pairs: Pair[] = []
@@ -150,6 +179,8 @@ export function matchFrames(before: Frame, after: Frame): MatchResult {
     const b = newIds.get(a.domId)
     if (b && newLeft.has(b) && b.tag === a.tag) take(a, b)
   }
+
+  for (const pair of remade(oldLeft, newLeft)) take(pair.before, pair.after)
 
   const olds = [...oldLeft]
   const news = [...newLeft]

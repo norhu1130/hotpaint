@@ -28,6 +28,7 @@ const HELP = `Hotpaint ${__HOTPAINT_VERSION__}
   hotpaint remove                       Undo the setup
 
   --yes, -y  Do not ask. Also the case in CI and without a terminal.
+  --verbose  With --dry-run: also print the contents of new hook files.
   --agents   ${TARGETS.map(({ id }) => id).join(", ")}
              or all. Defaults to Claude Code and the agents found on this computer.
   --from     Package or tarball to install. Defaults to hotpaint@${__HOTPAINT_VERSION__}.
@@ -45,12 +46,19 @@ const HELP = `Hotpaint ${__HOTPAINT_VERSION__}
 async function main(argv: string[]): Promise<number> {
   const root = realpathSync.native(process.cwd())
   const [command, ...rest] = argv
+  // What follows `run` and `dev` is the command of another program, with options of its own.
+  const own = command === "run" || command === "dev" ? rest.slice(0, 1) : rest
+  if (own.includes("--help") || own.includes("-h")) {
+    console.log(HELP)
+    return 0
+  }
   switch (command) {
     case "init": {
       const { values } = parseArgs({
         args: rest,
         options: {
           "dry-run": { type: "boolean" },
+          verbose: { type: "boolean" },
           yes: { type: "boolean", short: "y" },
           from: { type: "string" },
           agents: { type: "string" },
@@ -60,6 +68,7 @@ async function main(argv: string[]): Promise<number> {
         dryRun: values["dry-run"] ?? false,
         from: values.from ?? `hotpaint@${__HOTPAINT_VERSION__}`,
         agents: values.agents,
+        verbose: values.verbose ?? false,
         yes: values.yes ?? false,
       })
       return done ? 0 : 1

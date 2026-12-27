@@ -1,12 +1,12 @@
-import { readdirSync, readFileSync, realpathSync, statSync, watch } from "node:fs"
-import { isAbsolute, join, relative, sep } from "node:path"
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, watch } from "node:fs"
+import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import { messageOf } from "../shared/errors"
 import { ignored, kindOf } from "./files"
 import { linkedPackages } from "./packages"
-import { tokenDelta } from "./tokens"
+import { dialectOf, tokenDelta } from "./tokens"
 import { watchTree, type Tree } from "./tree"
 
-const MAX_FILE = 512 * 1024
+const MAX_FILE = 8 * 1024 * 1024
 const MAX_TOTAL = 64 * 1024 * 1024
 const MAX_FILES = 20_000
 /** A file can be emptied first and written then. The page must not be faster than the notice. */
@@ -96,6 +96,8 @@ class Contents {
   }
 }
 
+const isInside = (outer: string, inner: string) => (inner + sep).startsWith(outer + sep)
+
 export type Watch = {
   /** Look at one file now, for a caller that knows of a change before the watcher does. */
   check: (path: string) => void
@@ -105,10 +107,15 @@ export type Watch = {
 /**
  * Watch the UI files of a project, and of the packages it takes from its own workspace, and
  * report how each change differs from the version before.
+ * `others` are more folders, such as the templates of a backend.
  * The contents stay in this process. A file that is too large is still reported, without a
  * difference.
  */
-export function watchProject(project: string, onChange: (change: FileChange) => void): Watch {
+export function watchProject(
+  project: string,
+  onChange: (change: FileChange) => void,
+  others: string[] = [],
+): Watch {
   const root = realpathSync.native(project)
   const contents = new Contents()
   const timers = new Map<string, NodeJS.Timeout>()
@@ -135,7 +142,7 @@ export function watchProject(project: string, onChange: (change: FileChange) => 
     // A file seen for the first time has no known past: everything in it counts as new.
     const comparable = after !== undefined && (before !== undefined || !wasKnown)
     const delta = comparable
-      ? tokenDelta(before ?? "", after ?? "", /\.mdx?$/i.test(path))
+      ? tokenDelta(before ?? "", after ?? "", dialectOf(path))
       : { removed: [], added: [] }
     onChange({
       file: relative(root, path).split(sep).join("/"),
@@ -152,6 +159,17 @@ export function watchProject(project: string, onChange: (change: FileChange) => 
     console.warn(`[hotpaint] Some edits will not be shown, files cannot be watched: ${reason}`)
   }
   const tops = [root, ...linkedPackages(root)]
+  for (const folder of others) {
+    const path = resolve(root, folder)
+    if (!existsSync(path)) {
+      console.warn(`[hotpaint] Not watched, because there is no such folder: ${folder}`)
+      continue
+    }
+    const top = realpathSync.native(path)
+    // One in another that is watched would report every change twice.
+    if (!tops.some((known) => isInside(known, top) || isInside(top, known))) tops.push(top)
+    else console.warn(`[hotpaint] Not watched on its own, it overlaps the app: ${folder}`)
+  }
   for (const top of tops) {
     contents.scan(top)
     const changed = (event: string, file: string) => {

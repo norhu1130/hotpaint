@@ -112,7 +112,17 @@ await writeFile(
 await writeFile(`${root}/dist/client.d.ts`, "export {}\n")
 await writeFile(
   `${root}/dist/vite.d.ts`,
-  'export default function hotpaint(): { name: string; apply: "serve" }\n',
+  `type Options = {
+  /** More folders to watch, from the folder of the app, such as the templates of a backend. */
+  watch?: string[]
+}
+declare function hotpaint(options?: Options): { name: string; apply: "serve" }
+declare namespace hotpaint {
+  /** Adds the plugin to a config of any kind: an object, a promise or a function. */
+  function wrap<T>(config: T, options?: Options): T
+}
+export default hotpaint
+`,
 )
 await writeFile(
   `${root}/dist/nuxt.d.ts`,

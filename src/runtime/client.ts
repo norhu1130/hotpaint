@@ -8,6 +8,8 @@ import { readMotion, readSettings, writeMotion, writeSettings } from "./preferen
 // Next.js and the plugin for Vite replace these literal names. They are absent under bare `next dev`.
 const PORT = process.env.NEXT_PUBLIC_HOTPAINT_PORT
 const RUN = process.env.NEXT_PUBLIC_HOTPAINT_RUN
+/** With Vite, the bridge also answers on the dev server, to which the page may connect anyway. */
+const LIVE = process.env.NEXT_PUBLIC_HOTPAINT_LIVE as unknown as string[] | undefined
 
 const SINGLETON = Symbol.for("hotpaint")
 
@@ -65,7 +67,9 @@ async function main() {
     observer = watcher
     watcher.start()
     if (!PORT || !RUN) return overlay.note("no bridge: start the app with `hotpaint dev`")
-    connection = new Connection(PORT, RUN, {
+    const live = (LIVE ?? []).map((address) => address.replace(/^http/, "ws"))
+    const addresses = new Set([...live, `ws://127.0.0.1:${PORT}/v1/live`])
+    connection = new Connection([...addresses], RUN, {
       state(state) {
         overlay.setStatus(statusOf(state))
         overlay.note(`bridge ${state}`)

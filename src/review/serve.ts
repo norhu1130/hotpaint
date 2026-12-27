@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process"
 import { createServer, type AddressInfo } from "node:net"
 import { stripVTControlCharacters } from "node:util"
-import { findPackage, parseNextDev, readPackage, UserError } from "../cli/project"
+import { findNextDev, findPackage, readPackage, UserError } from "../cli/project"
 
 const READY_TIMEOUT = 120_000
 const POLL = 200
@@ -23,12 +23,13 @@ const freePort = () =>
 
 /** The flags of `next dev` in the scripts, such as `--webpack`, without its address. */
 function nextFlags(script: string | undefined): string[] {
-  const flags = parseNextDev((script ?? "").replace(/^hotpaint dev -- /, "")) ?? []
+  const flags = findNextDev(script ?? "")?.args ?? []
   const kept: string[] = []
   for (let i = 0; i < flags.length; i++) {
     const flag = flags[i]!
     if (["-p", "--port", "-H", "--hostname"].includes(flag)) i++
-    else if (!/^(-p\d|--port=|--hostname=)/.test(flag)) kept.push(flag)
+    // No shell reads them here, so what only a shell understands is left out.
+    else if (!/^(-p\d|--port=|--hostname=)|[^\w@%+=:,./-]/.test(flag)) kept.push(flag)
   }
   return kept
 }

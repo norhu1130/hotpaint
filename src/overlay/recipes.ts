@@ -5,7 +5,7 @@ import { actionOf, JOIN, type Rect, type StyleName, type TargetChange } from "..
 import { boxFrame, place } from "./box"
 import { ghostOf, measureText } from "./facsimile"
 import type { Stage } from "./root"
-import { ACT, EASE, EASE_BOTH, FADE, REACH, type Clock } from "./timing"
+import { ACT, EASE, EASE_BOTH, FADE, REACH, STEP, type Clock } from "./timing"
 import type { Travel } from "./travel"
 import { cover } from "./typing"
 
@@ -63,11 +63,35 @@ export async function playLive(
     clock,
   )
   stage.selection.show(from)
-  await Promise.all([
-    travel.run(clock, ACT, EASE_BOTH),
-    stage.selection.moveTo(from, to, ACT, clock, EASE_BOTH),
-  ])
+  if (change.via) await playThrough(stage, target, change.via.length + 1, clock, travel)
+  else
+    await Promise.all([
+      travel.run(clock, ACT, EASE_BOTH),
+      stage.selection.moveTo(from, to, ACT, clock, EASE_BOTH),
+    ])
   await stage.selection.fade(clock)
+}
+
+/** Several looks one after another. The outline follows whatever size each of them has. */
+async function playThrough(
+  stage: Stage,
+  target: Element,
+  steps: number,
+  clock: Clock,
+  travel: Travel,
+) {
+  let playing = true
+  const follow = () => {
+    if (!playing || clock.signal.aborted) return
+    stage.selection.show(target.getBoundingClientRect())
+    requestAnimationFrame(follow)
+  }
+  follow()
+  try {
+    await travel.run(clock, STEP * steps, "linear")
+  } finally {
+    playing = false
+  }
 }
 
 /** The element is new: it comes into view while its outline grows into place. */
@@ -341,6 +365,7 @@ export async function playSpacing(
   clock: Clock,
   travel?: Travel,
 ) {
+  if (change.via && travel) return playLive(stage, target, change, clock, travel)
   const box = target.getBoundingClientRect()
   // Without its old look the element stands in its new box from the start.
   const boxes = { from: travel ? startOf(target, change, travel) : box, to: box }

@@ -3,6 +3,8 @@ import type { TargetChange } from "./types"
 
 /** How long a file change waits for the page to follow. */
 export const RENDER_WINDOW = 3500
+/** How long it still counts when the page then changes in the very words of the source. */
+export const SLOW_WINDOW = 15_000
 /** How long a page change waits for the notice of its file change. */
 export const LATE_WINDOW = 1000
 export const MAX_FOCAL = 6
