@@ -54,4 +54,6 @@ They pack the real tarball, install it into disposable copies of the apps in `pl
 
 ## Continuous integration and releases
 
-`.github/workflows/ci.yml` runs the checks on Linux for every pull request, and on macOS too when it is started by hand or by a tag. A tag such as `v1.0.0` publishes that version to npm after they pass. A version such as `1.1.0-rc.1` goes under the tag `next`.
+`.github/workflows/ci.yml` runs the checks on Linux for every pull request, and on macOS too when it is started by hand or by a tag. A pull request that changes the playground, the review or the action also gets a visual review, made by Hotpaint itself.
+
+A tag such as `v1.0.0` publishes that version to npm after the checks pass and a maintainer has approved it. A version such as `1.1.0-rc.1` goes under the tag `next`.

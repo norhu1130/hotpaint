@@ -1,0 +1,23 @@
+name: PR title
+
+# Pull requests are squashed, so the title becomes the message of the commit.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  title:
+    name: PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([a-z0-9-]+\))?!?: .+'
+          if [[ ! "$TITLE" =~ $pattern ]]; then
+            echo '::error::Write the title like "fix(overlay): keep the lines of a removed item". See CONTRIBUTING.md.'
+            exit 1
+          fi

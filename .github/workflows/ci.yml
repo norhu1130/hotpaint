@@ -113,3 +113,15 @@ jobs:
           path: test-results/browser
           include-hidden-files: true
           retention-days: 7
+
+  # The one check that the rules of the repository ask for, whatever the jobs above are called.
+  passed:
+    name: CI passed
+    if: always()
+    needs: [check, action, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: test "$RESULTS" = "success success success"

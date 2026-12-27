@@ -1,0 +1,46 @@
+name: Visual review
+
+# Hotpaint reviews its own playground. From a fork the token cannot write, so there the result is
+# in the summary of the run and not in a comment.
+on:
+  pull_request:
+    paths:
+      - playground/next-app/**
+      - src/review/**
+      - action/**
+      - action.yml
+      - .github/workflows/visual-review.yml
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: visual-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The action as others use it, except that the package comes from this commit.
+  playground:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm pack
+      - run: npm ci
+        working-directory: playground/next-app
+      - run: echo "TARBALL=$(ls "$PWD"/hotpaint-*.tgz)" >> "$GITHUB_ENV"
+      - uses: ./
+        with:
+          working-directory: playground/next-app
+          pages: / /server
+          version: ${{ env.TARBALL }}
+          image-branch: hotpaint-images
