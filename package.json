@@ -1,6 +1,6 @@
 {
   "name": "hotpaint",
-  "version": "0.1.0-alpha.0",
+  "version": "1.0.0-rc.1",
   "description": "Watch your AI design. Shows where AI agents edit your running web app.",
   "keywords": [
     "ai",
