@@ -100,10 +100,11 @@ export async function playAppear(stage: Stage, target: Element, clock: Clock, tr
   // A block can be much wider than its text. Point at what people look at.
   const middle = centerOf(measureText(target)?.glyphs ?? box)
   await stage.cursor.moveTo(middle.x, middle.y, REACH, clock)
+  // What stood here makes room first. The element comes into view once the place is free.
+  await clock.wait(150)
   stage.selection.show(box, true)
   await Promise.all([
-    // What stood here makes room first. The element comes into view once the place is free.
-    travel && clock.wait(150).then(() => travel.run(clock, 250, "ease-in")),
+    travel?.run(clock, 250, "ease-in"),
     stage.cursor.press(clock),
     clock.animate(
       stage.selection.element,
@@ -111,7 +112,7 @@ export async function playAppear(stage: Stage, target: Element, clock: Clock, tr
         { transform: "scale(.92)", opacity: 0.4 },
         { transform: "scale(1)", opacity: 1 },
       ],
-      300,
+      250,
     ),
   ])
   stage.selection.show(box)

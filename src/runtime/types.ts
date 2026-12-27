@@ -90,6 +90,9 @@ export const STANDBACK_PROPERTIES = [
 /** Separates joined values. It cannot occur in a computed value. */
 export const JOIN = "\u0001"
 
+/** An element without any of the four transform properties. */
+export const UNTURNED = ["none", "none", "none", "none"].join(JOIN)
+
 type Family = "morph" | "restyle" | "spacing" | "transform" | "sweep" | "standback"
 
 const FAMILIES = new Map<StyleName, Family>([
@@ -122,6 +125,8 @@ export type Snapshot = {
   text: string
   /** Document coordinates. */
   rect: Rect
+  /** Where its words stand next to child elements, as far as they are one line. */
+  words?: Rect
   scroll: { x: number; y: number }
   /** Inside a fixed or sticky box, so scrolling changes its document position. */
   pinned: boolean
@@ -178,8 +183,11 @@ export type Shift = {
   box: boolean
 }
 
-/** The changes between two frames, and everything that stands somewhere else since. */
-export type Changes = TargetChange[] & { shifts?: Shift[] }
+/**
+ * The changes between two frames, and everything that stands somewhere else since. `remade` has
+ * the elements that were swapped for one like them, both the old and the new ones.
+ */
+export type Changes = TargetChange[] & { shifts?: Shift[]; remade?: Set<string> }
 
 export type Frame = Map<string, Snapshot> & {
   /** Rendered but not measured: outside the viewport or past the target limit. */

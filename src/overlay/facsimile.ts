@@ -1,6 +1,6 @@
-import { isClear } from "../runtime/css"
+import { isClear, px } from "../runtime/css"
 import { toViewport } from "../runtime/snapshot"
-import { JOIN, type Rect, type Snapshot } from "../runtime/types"
+import { JOIN, SWEEP_TEXT_PROPERTIES, UNTURNED, type Rect, type Snapshot } from "../runtime/types"
 import { place } from "./box"
 
 export const TEXT_STYLES = [
@@ -301,7 +301,6 @@ export function maskFor(rect: Rect, color: string | null): HTMLElement {
   return mask
 }
 
-const UNTURNED = ["none", "none", "none", "none"].join(JOIN)
 const GHOST_TEXT = [
   "color",
   "fontWeight",
@@ -326,7 +325,7 @@ export function ghostOf(snapshots: Snapshot[]): HTMLElement {
   const ghost = document.createElement("div")
   ghost.className = "layer"
   const parents = new Set(snapshots.map((snapshot) => snapshot.ancestor))
-  for (const { uid, rect, styles, text } of snapshots) {
+  for (const { uid, rect, styles, text, words } of snapshots) {
     if (styles.transform !== UNTURNED || styles.source !== "") continue
     const piece = document.createElement("div")
     piece.className = "proxy piece"
@@ -341,14 +340,38 @@ export function ghostOf(snapshots: Snapshot[]): HTMLElement {
       piece.style.borderWidth = styles.borderWidth
       piece.style.borderColor = styles.borderColor
     }
-    // Words around child elements cannot be put back where they were.
-    if (text !== "" && !parents.has(uid)) {
+    // Words around child elements can only be put back where they were seen.
+    if (text !== "" && (words || !parents.has(uid))) {
       for (const name of GHOST_TEXT) piece.style[name] = styles[name]
-      piece.textContent = text
+      const drawn = styles.sweepText.split(JOIN)
+      SWEEP_TEXT_PROPERTIES.forEach((name, i) => piece.style.setProperty(name, drawn[i] ?? ""))
+      if (words) piece.append(wordsAt(words, rect, styles.borderWidth, text))
+      else {
+        piece.textContent = text
+        if (isOneLine(rect, styles)) piece.style.whiteSpace = "nowrap"
+      }
     }
     ghost.append(piece)
   }
   return ghost
+}
+
+/** The copy of a line can need a hair more room than there was. It may not break for that. */
+function isOneLine({ height }: Rect, styles: Snapshot["styles"]): boolean {
+  const [top = 0, , bottom = top] = styles.padding.split(" ").map(px)
+  const line = px(styles.lineHeight) || px(styles.fontSize) * 1.2
+  return height - top - bottom < line * 1.6
+}
+
+function wordsAt(words: Rect, box: Rect, border: string, text: string): HTMLElement {
+  const [top = 0, right = top, , left = right] = border.split(" ").map(px)
+  const line = document.createElement("div")
+  line.className = "line"
+  line.textContent = text
+  line.style.lineHeight = `${words.height}px`
+  line.style.left = `${words.x - box.x - left}px`
+  line.style.top = `${words.y - box.y - top}px`
+  return line
 }
 
 const BLOCK_STYLES = [
@@ -356,6 +379,7 @@ const BLOCK_STYLES = [
   "textAlign",
   "textIndent",
   "whiteSpace",
+  "textWrap",
   "wordBreak",
   "overflowWrap",
   "hyphens",
@@ -408,7 +432,7 @@ export function blockCover(
   oldOf: (node: Text) => string | undefined,
   surface: string | null,
   old: OldStyles = {},
-): HTMLElement | null {
+): { mask: HTMLElement; block: HTMLElement; fresh: OldStyles } | null {
   if (!element.textContent?.trim()) return null
   if (!surface && element.childElementCount > 0) return null
   const content = element.childElementCount > 0 ? oldContent(element, oldOf) : [text]
@@ -434,8 +458,8 @@ export function blockCover(
   for (const name of BLOCK_STYLES) block.style[name] = computed[name]
   block.style.width = `${width}px`
   if (!surface && !paintText(block, element, { x: box.x + left, y: box.y + top })) return null
-  wear(block, old)
+  const fresh = wear(block, old)
   block.append(...content)
   mask.append(block)
-  return mask
+  return { mask, block, fresh }
 }

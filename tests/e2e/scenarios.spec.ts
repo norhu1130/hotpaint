@@ -544,3 +544,97 @@ test("E50 an item taken out of a list without keys is shown as the one that went
   const outline = samples.find((s) => s.dashed)!.outline!
   expect(Math.abs(outline.y - (rye.y - 3))).toBeLessThan(1)
 })
+
+test("E115 a bar that is made anew by an edit is not shown as a part of it", async ({ app }) => {
+  await app.open("/remade")
+  const button = await app.page.locator("header button").elementHandle()
+  const first = '{ title: "Bakery"'
+  await app.edit(
+    "app/remade/data.ts",
+    first,
+    `{ title: "Lighthouse", role: "Watcher of ships" },\n  ${first}`,
+  )
+  const samples = await app.playback()
+  // Otherwise this says nothing: the button has to be another one.
+  expect(await button!.evaluate((element) => element.isConnected)).toBe(false)
+  await expect(app.page.locator("li h2")).toHaveText(["Lighthouse ↗", "Bakery ↗", "Harbour ↗"])
+  const item = (await app.page.locator("li").first().boundingBox())!
+  const outlines = samples.flatMap(({ outline }) => outline ?? [])
+  expect(outlines.length).toBeGreaterThan(0)
+  expect(Math.min(...outlines.map(({ y }) => y))).toBeGreaterThan(item.y - 10)
+  expect(samples.every((s) => s.note !== "removed" && s.marked === null)).toBe(true)
+  // The item is one thing, whatever it consists of.
+  expect(Math.max(...samples.map((s) => s.pointers))).toBe(1)
+  expect(count(samples, named)).toBe(1)
+})
+
+const REMADE = "app/remade/data.ts"
+
+test("E116 a removed item is drawn whole, with the words next to an icon", async ({ app }) => {
+  await app.open("/remade")
+  const box = (await app.page.locator("li h2").first().boundingBox())!
+  await app.edit(REMADE, '  { title: "Bakery", role: "Baker of bread" },\n', "")
+  await app.page.waitForFunction(() => window.samples.some((s) => s.pieces.length > 0))
+  const pieces = await app.page.evaluate(() => {
+    const root = document.querySelector("hotpaint-overlay")!.shadowRoot!
+    return [...root.querySelectorAll(".piece")]
+      .filter((piece) => piece.textContent !== "")
+      .map((piece) => {
+        const range = document.createRange()
+        range.selectNodeContents(piece)
+        const lines = new Set([...range.getClientRects()].map(({ y }) => Math.round(y)))
+        return { text: piece.textContent, lines: lines.size, x: range.getBoundingClientRect().x }
+      })
+  })
+  expect(pieces.map(({ text }) => text).sort()).toEqual(["Baker of bread", "Bakery", "↗"])
+  expect(pieces.every(({ lines }) => lines === 1)).toBe(true)
+  expect(Math.abs(pieces.find(({ text }) => text === "Bakery")!.x - box.x)).toBeLessThan(1)
+  const samples = await app.playback()
+  expect(count(samples, named)).toBe(1)
+})
+
+test("E117 text of two lines is typed only where it is different", async ({ app }) => {
+  await app.open("/remade")
+  const heading = app.page.locator("h1")
+  const lines = () =>
+    heading.evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return [...range.getClientRects()].map(({ width }) => Math.round(width))
+    })
+  const old = await lines()
+  expect(old.length).toBe(2)
+  await app.page.evaluate(() => {
+    window.probe = []
+    const look = () => {
+      const block = document.querySelector("hotpaint-overlay")!.shadowRoot!.querySelector(".block")
+      if (block) {
+        const widths = new Map<number, number>()
+        const words = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+        while (words.nextNode()) {
+          const range = document.createRange()
+          range.selectNodeContents(words.currentNode)
+          for (const { y, width } of range.getClientRects())
+            widths.set(Math.round(y), (widths.get(Math.round(y)) ?? 0) + width)
+        }
+        const value = JSON.stringify([...widths.values()].map(Math.round))
+        const cue = block.querySelector(".marked")?.textContent ?? ""
+        window.probe.push({ t: performance.now(), cue, value })
+      }
+      requestAnimationFrame(look)
+    }
+    look()
+  })
+  await app.edit(
+    REMADE,
+    "never stops learning and growing.",
+    "dreams of what could be, and bakes it.",
+  )
+  const samples = await app.playback()
+  const probe = await app.page.evaluate(() => window.probe)
+  // The old words stand in the lines in which they stood before.
+  expect(JSON.parse(probe[0]!.value)).toEqual(old)
+  expect(probe.some(({ cue }) => cue === "never stops learning and growing.")).toBe(true)
+  expect(count(samples, named)).toBe(1)
+  await expect(heading).toHaveText("A baker who dreams of what could be, and bakes it.")
+})

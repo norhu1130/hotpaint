@@ -92,6 +92,19 @@ export function ownText(element: Element): string {
   return normalizeText(text)
 }
 
+/** Where the words of an element stand, when they are one line between other elements. */
+function wordsOf(element: Element): DOMRect | undefined {
+  if (element.childElementCount === 0) return undefined
+  const words = [...element.childNodes].filter(
+    (node) => node instanceof Text && node.data.trim() !== "",
+  )
+  if (words.length !== 1) return undefined
+  const range = document.createRange()
+  range.selectNodeContents(words[0]!)
+  const lines = [...range.getClientRects()].filter(({ width }) => width > 0)
+  return lines.length === 1 ? lines[0] : undefined
+}
+
 /** A background, border or shadow of its own. */
 export function hasPaint(element: Element): boolean {
   const style = getComputedStyle(element)
@@ -245,6 +258,20 @@ export class Registry {
     return undefined
   }
 
+  /** The element that has now the place in which this one stood. */
+  parentOf({ parentKey }: Snapshot): Element | undefined {
+    let place: Element = document.body
+    for (const part of parentKey === "" ? [] : parentKey.split(">")) {
+      const [tag, slot] = part.split(":")
+      const next = part.startsWith("#")
+        ? document.getElementById(part.slice(1))
+        : place.children[Number(slot)]
+      if (!next || (slot !== undefined && next.tagName.toLowerCase() !== tag)) return undefined
+      place = next
+    }
+    return place
+  }
+
   all(): Element[] {
     return [...this.candidates].filter((element) => element.isConnected)
   }
@@ -358,6 +385,13 @@ export class Registry {
       box.left < window.innerWidth
     let ancestor = element.parentElement
     while (ancestor && !this.candidates.has(ancestor)) ancestor = ancestor.parentElement
+    const inPage = ({ x, y, width, height }: DOMRect) => ({
+      x: x + scroll.x,
+      y: y + scroll.y,
+      width,
+      height,
+    })
+    const words = wordsOf(element)
     return {
       uid: this.uid(element),
       tag: element.tagName.toLowerCase(),
@@ -367,7 +401,8 @@ export class Registry {
       neighbors: `${signature(element.previousElementSibling)}|${signature(element.nextElementSibling)}`,
       slot: slotOf(element),
       text: ownText(element),
-      rect: { x: box.x + scroll.x, y: box.y + scroll.y, width: box.width, height: box.height },
+      rect: inPage(box),
+      words: words && inPage(words),
       scroll,
       pinned: isPinned(element),
       styles,

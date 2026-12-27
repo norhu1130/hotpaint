@@ -23,6 +23,8 @@ const JOINED_SCRIPT =
   /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Tamil}\p{Script=Thai}\p{Script=Khmer}\p{Script=Myanmar}]/u
 const LONG_TEXT = 24
 const MAX_GRAPHEMES = 80
+/** Of a text with several lines, so much is typed anew. */
+const MAX_SWAP = 160
 
 export function graphemes(text: string): string[] | null {
   if (typeof Intl === "undefined" || !("Segmenter" in Intl) || JOINED_SCRIPT.test(text)) return null
@@ -129,7 +131,9 @@ type Covered = {
   veil: Travel | null
   /** A single line that can be typed. Without it the old words can only fade. */
   line: ReturnType<typeof coverLine> | null
-  /** The new styles of that line, which begins in the old ones. */
+  /** The words of several lines, which begin as the old ones. */
+  block?: HTMLElement
+  /** The new styles of what is drawn, which begins in the old ones. */
   fresh?: OldStyles
 }
 
@@ -185,15 +189,16 @@ function coverText(
       return { mask: line.mask, veil, line, fresh: wear(line.line, old) }
   }
   const { height } = change.before.rect
-  const mask = metrics && !surface ? null : blockCover(target, before, height, oldOf, surface, old)
-  if (mask) return { mask, veil, line: null }
+  const lines = metrics && !surface ? null : blockCover(target, before, height, oldOf, surface, old)
+  if (lines) return { ...lines, veil, line: null }
   veil?.end()
   return null
 }
 
 /** Keeps the old text in place until this edit is played. Null when it cannot be drawn. */
-export const holdText = (...args: Parameters<typeof coverText>): Omit<Covered, "line"> | null =>
-  coverText(...args)
+export const holdText = (
+  ...args: Parameters<typeof coverText>
+): Pick<Covered, "mask" | "veil"> | null => coverText(...args)
 
 /** Select the old text, then reveal the final text in its final position. */
 export async function playText(
@@ -211,7 +216,12 @@ export async function playText(
   const covered = coverText(target, change, text, oldOf)
   if (covered?.veil) stage.veils.push(covered.veil)
   const box = target.getBoundingClientRect()
-  if (!covered?.line || !units) return crossfade(stage, box, change, covered, clock, travel)
+  if (!covered?.line || !units) {
+    const swap = covered?.block && target.childElementCount === 0 ? swapOf(change, text) : null
+    if (swap && covered?.block)
+      return typeLines(stage, box, swap, { ...covered, block: covered.block }, clock)
+    return crossfade(stage, box, change, covered, clock, travel)
+  }
 
   const { mask, line, old, origin } = covered.line
   const { content, glyphs } = covered.line.metrics
@@ -275,8 +285,113 @@ export async function playText(
   await stage.selection.fade(clock, 100)
 }
 
+/** The words that are different, between those at the beginning and at the end that stay. */
+type Swap = { start: string; before: string; after: string[]; end: string }
+
+/** The words of both texts, and how many are the same at the start and at the end. */
+function sharedWords(before: string, after: string) {
+  const [olds, news] = [before.split(/(?<=\s)/), after.split(/(?<=\s)/)]
+  const shared = Math.min(olds.length, news.length)
+  let start = 0
+  while (start < shared && olds[start] === news[start]) start++
+  let end = 0
+  while (end < shared - start && olds.at(-1 - end) === news.at(-1 - end)) end++
+  return { olds, news, start, end }
+}
+
+/** Fading into each other, two texts with few words in common cannot be read. */
+function isOther(before: string, after: string): boolean {
+  const { olds, news, start, end } = sharedWords(before, after)
+  return start + end < Math.max(olds.length, news.length) / 2
+}
+
+/** What can be typed over in text of several lines. Null when it is too much or needs more room. */
+export function swapOf(
+  {
+    before: { rect: from },
+    after: { rect: to },
+    via,
+  }: Pick<TargetChange, "before" | "after" | "via">,
+  { before, after }: { before: string; after: string },
+): Swap | null {
+  if (via || Math.abs(from.height - to.height) > 1) return null
+  const { olds, news, start, end } = sharedWords(before, after)
+  const between = (words: string[]) => words.slice(start, words.length - end).join("")
+  const units = graphemes(between(news))
+  if (!units || units.length > MAX_SWAP || !graphemes(before)) return null
+  return {
+    start: news.slice(0, start).join(""),
+    before: between(olds),
+    after: units,
+    end: news.slice(news.length - end).join(""),
+  }
+}
+
+/** Text of several lines is typed where it is different, and the rest stays as it is. */
+async function typeLines(
+  stage: Stage,
+  box: DOMRect,
+  { start, before, after, end }: Swap,
+  { mask, block, fresh, veil }: Covered & { block: HTMLElement },
+  clock: Clock,
+) {
+  stage.proxies.append(mask)
+  const words = (text: string, className = "") => {
+    const span = document.createElement("span")
+    span.className = className
+    span.textContent = text
+    return span
+  }
+  const old = words(before)
+  block.replaceChildren(start, old, end)
+  const origin = mask.getBoundingClientRect()
+  const firstOf = (span: Element) => span.getClientRects()[0] ?? span.getBoundingClientRect()
+  const lastOf = (span: Element) =>
+    [...span.getClientRects()].at(-1) ?? span.getBoundingClientRect()
+  const baseline = ({ y, height }: DOMRect) => y + height * 0.72
+  const from = firstOf(old)
+  await stage.cursor.moveTo(from.left, baseline(from), SLOW_REACH, clock)
+  old.className = "marked"
+  stage.selection.show(box)
+  const to = lastOf(old)
+  await Promise.all([stage.cursor.moveTo(to.right, baseline(to), 130, clock), clock.wait(150)])
+
+  // What is still to come is laid out but hidden, so the lines break where they will.
+  wear(block, fresh ?? {})
+  const shown = words("")
+  const rest = words("", "rest")
+  const caret = document.createElement("div")
+  caret.className = "caret"
+  block.replaceChildren(start, shown, rest, end)
+  mask.append(caret)
+  const duration = Math.min(1000, 400 + after.length * 10)
+  const started = performance.now()
+  for (let count = 0; count <= after.length; count++) {
+    shown.textContent = after.slice(0, count).join("")
+    rest.textContent = after.slice(count).join("")
+    const next = count < after.length ? firstOf(rest) : lastOf(shown)
+    const x = count < after.length ? next.left : next.right
+    // The cue can be on its way together with the element. The pointer goes with both.
+    const now = mask.getBoundingClientRect()
+    caret.style.left = `${x - now.x}px`
+    caret.style.top = `${next.y - now.y}px`
+    caret.style.height = `${next.height}px`
+    const at = { x: x - now.x + origin.x, y: baseline(next) - now.y + origin.y }
+    void stage.cursor.moveTo(at.x + 4, at.y, 60, clock, "linear").catch(() => {})
+    const due = started + clock.ms((duration * (count + 1)) / (after.length + 1))
+    // Letters that are due already come with the next frame.
+    const left = due - performance.now()
+    if (left > 0) await clock.wait(left / clock.speed)
+  }
+  caret.remove()
+  await clock.wait(100)
+  mask.remove()
+  veil?.end()
+  await stage.selection.fade(clock, 100)
+}
+
 /**
- * Text of several lines, or in a script that cannot be split, is not typed. The old text
+ * Text that takes another number of lines, or in a script that cannot be split, is not typed. The old text
  * fades into the new one, or only the outline and pointer show where it is.
  */
 async function crossfade(
@@ -288,6 +403,11 @@ async function crossfade(
   travel?: Travel,
 ) {
   const block = covered?.mask
+  const words = covered?.block ?? block
+  const text = actionOf(change, "text")
+  // The old words go first, unless most of them stay.
+  const late = words && text && isOther(text.before, text.after) ? SLOW_ACT / 2 : 0
+  const gone = [{ opacity: 1 }, { opacity: 0 }]
   if (block) stage.proxies.append(block)
   // With the old words in place, the outline starts around them and follows the new ones.
   const { width, height } = change.before.rect
@@ -299,9 +419,10 @@ async function crossfade(
   await Promise.all([
     stage.selection.moveTo(from, box, SLOW_ACT, clock, EASE_BOTH),
     travel?.run(clock, SLOW_ACT, EASE_BOTH),
-    covered?.veil?.run(clock, SLOW_ACT, EASE_BOTH),
+    clock.wait(late).then(() => covered?.veil?.run(clock, SLOW_ACT - late, EASE_BOTH)),
+    words && late > 0 && clock.animate(words, gone, late, EASE_BOTH),
     block
-      ? clock.animate(block, [{ opacity: 1 }, { opacity: 0 }], SLOW_ACT, EASE_BOTH)
+      ? clock.wait(late).then(() => clock.animate(block, gone, SLOW_ACT - late, EASE_BOTH))
       : clock.wait(SLOW_ACT),
   ])
   block?.remove()

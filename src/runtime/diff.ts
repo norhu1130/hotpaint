@@ -122,6 +122,9 @@ export function diffFrames(before: Frame, after: Frame): Changes {
   ]
   result.sort((a, b) => rank(a) - rank(b))
   result.shifts = shiftsOf(tree.all)
+  result.remade = new Set(
+    pairs.flatMap(({ before: { uid: old }, after: { uid } }) => (old === uid ? [] : [old, uid])),
+  )
   return result
 }
 

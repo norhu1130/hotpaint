@@ -34,6 +34,7 @@ import {
   type TargetChange,
 } from "./types"
 import { classFinder, Visits } from "./visits"
+import { asWholes } from "./wholes"
 import { Witnesses } from "./witnesses"
 
 /** How soon after its cue began an element that is made anew takes the cue over. */
@@ -76,6 +77,7 @@ type Revision = {
   changes: TargetChange[]
   counters: Set<string>
   shifts: Shift[]
+  remade: Set<string>
   /** The page was being filled. What comes and goes then is the app at work. */
   filling: boolean
 }
@@ -676,7 +678,7 @@ export class Observer {
     if (document.visibilityState !== "visible" || performance.now() < this.suppressUntil) return
     // The elements get their class names in a moment. Until then they have lost their style.
     if (this.rules.between) return
-    this.commit(this.meter.capture())
+    this.commit(this.meter.capture(), true)
   }
 
   private settleRules() {
@@ -688,8 +690,11 @@ export class Observer {
     this.remember(this.stable, performance.now())
   }
 
-  /** Take a frame as the new state of the page, and deal with what is different in it. */
-  private commit(frame: Frame) {
+  /**
+   * Take a frame as the new state of the page, and deal with what is different in it. One that
+   * was measured in a hurry can show parts that are not complete yet.
+   */
+  private commit(frame: Frame, hurried = false) {
     const now = performance.now()
     const before = this.stable
     this.meter.accept()
@@ -719,7 +724,8 @@ export class Observer {
       return
     }
     this.rejoin(before, frame, now)
-    const found = this.withoutEntrances(diffFrames(before, frame))
+    let found = this.withoutEntrances(diffFrames(before, frame))
+    if (hurried) found = this.withoutUnfinished(found, frame)
     this.restless.record(found, now, this.edits.open.length > 0)
     if (found.length === 0) return
     const changes = this.foldIntoWaiting(found)
@@ -735,7 +741,8 @@ export class Observer {
     // Class names that never came: the page has looked like this since the stylesheet did.
     const at = this.rules.waitingSince ?? now
     this.rules.waitingSince = null
-    this.ring.push({ at, changes, counters, shifts: found.shifts ?? [], filling })
+    const { shifts = [], remade = new Set<string>() } = found
+    this.ring.push({ at, changes, counters, shifts, remade, filling })
     if (this.ring.length > RING) this.ring.shift()
     // Nothing else may happen, and then nobody would ask whose these changes are.
     if (this.late.length > 0) window.setTimeout(() => this.claim(), LATE_WINDOW + 1)
@@ -763,9 +770,37 @@ export class Observer {
         born.some((element) => element.contains(node))
       )
     }
-    const kept: Changes = found.filter((change) => !isEntrance(change))
-    kept.shifts = found.shifts
-    return kept
+    return only(found, (change) => !isEntrance(change))
+  }
+
+  /**
+   * A component that is made anew begins with its first state: a button without its icon, or a
+   * greeting without the name. Its effects bring the rest a moment later. What the source does
+   * not say is therefore left as it was in the frame, for the measurement of the settled page.
+   */
+  private withoutUnfinished(found: Changes, frame: Frame): Changes {
+    const edits = this.edits.open
+    const since = Math.min(...edits.map((edit) => edit.receivedAt)) - LATE_WINDOW
+    const born = this.witnesses.bornSince(since)
+    const isBorn = (node: Element | undefined) =>
+      node !== undefined && born.some((element) => element.contains(node))
+    const isAnew = (change: TargetChange) =>
+      comesOrGoes(change)
+        ? isBorn(this.registry.parentOf(change.before))
+        : change.before.uid !== change.uid && actionOf(change, "text") !== undefined
+    const anew = born.length > 0 ? found.filter(isAnew) : []
+    if (anew.length === 0) return found
+    const evidence = this.witnesses.evidenceFor(anew, since, frame)
+    const { salt } = this.witnesses
+    const choice = choose(anew, edits, salt, evidence, this.ruleHits(anew), new Set())
+    const unfinished = new Set(anew.filter((change) => !choice?.explained.includes(change)))
+    for (const change of unfinished) {
+      const gone = actionOf(change, "leave")
+      if (!gone) removeWithin(frame, change.uid, actionOf(change, "appear") !== undefined)
+      if (!actionOf(change, "appear"))
+        for (const old of [change.before, ...(gone?.inside ?? [])]) frame.set(old.uid, old)
+    }
+    return only(found, (change) => !unfinished.has(change))
   }
 
   /** A newer change of the same element replaces the older, unpresented one. */
@@ -1031,7 +1066,7 @@ export class Observer {
 
   /** Play what the open edits explain of the changes of one revision. */
   private show(
-    { at, changes, shifts, filling }: Revision,
+    { at, changes, shifts, remade, filling }: Revision,
     edits: Edit[],
     noisy: Set<string>,
     now: number,
@@ -1058,10 +1093,20 @@ export class Observer {
       return
     }
     const author = authorsOf(choice.all, edits, salt, evidence)
+    const resume = this.player.suspend()
+    const { changes: parts, memberOf } = asWholes(choice.all, {
+      registry: this.registry,
+      born: this.witnesses.bornSince(since),
+      gone: this.witnesses.goneSince(since),
+      remade,
+      revision: this.revision,
+    })
+    resume()
+    const focal = parts.slice(0, MAX_FOCAL)
     // A guess next to a click of the user could be the click.
     const doubtful = choice.level === "visual" && now - this.userAt <= USER_DOUBT
     const label = doubtful ? null : author(choice.changes[0]!)
-    const authors = new Map(choice.changes.map((change) => [change.uid, author(change)]))
+    const authors = new Map(focal.map((change) => [change.uid, author(memberOf(change))]))
     this.credit(edits, choice, evidence)
     const calm = !this.options.comings() && choice.all.some(comesOrGoes)
     const wanted = (change: TargetChange) => !calm || !comesOrGoes(change)
@@ -1081,12 +1126,12 @@ export class Observer {
     if (isHidden) return this.options.log("the tab was hidden by then: kept as missed")
     const brief = now - at > REWIND_LIMIT
     this.options.log(
-      `shown: ${choice.changes.length} of ${choice.total} places, ${choice.level}` +
+      `shown: ${focal.length} of ${parts.length} places, ${choice.level}` +
         `${label ? "" : ", unnamed"}${brief ? ", still" : ""}`,
     )
-    const crowd = choice.all.slice(choice.changes.length).filter(wanted)
+    const crowd = parts.slice(focal.length).filter(wanted)
     const group: Group = {
-      changes: choice.changes.filter(wanted),
+      changes: focal.filter(wanted),
       label,
       authors,
       brief,
@@ -1127,6 +1172,20 @@ export class Observer {
     }
     this.scheduleExpiry()
   }
+}
+
+/** Some of the changes, with what belongs to all of them. */
+function only(found: Changes, isWanted: (change: TargetChange) => boolean): Changes {
+  const { shifts, remade } = found
+  return Object.assign(found.filter(isWanted), { shifts, remade })
+}
+
+/** Takes an element out of a frame, and what is inside it as well if asked to. */
+function removeWithin(frame: Frame, uid: string, deep: boolean) {
+  frame.delete(uid)
+  if (!deep) return
+  for (const inner of frame.values())
+    if (inner.ancestor === uid) removeWithin(frame, inner.uid, true)
 }
 
 /** Scrolls until a box is in view. One that is there already stays where it is. */

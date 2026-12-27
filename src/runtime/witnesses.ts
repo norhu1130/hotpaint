@@ -3,6 +3,7 @@ import { ownText, type Registry } from "./snapshot"
 import type { Frame, TargetChange } from "./types"
 
 const MAX_EVIDENCE = 500
+const MAX_DEPARTURES = 50
 /** Of how many elements in a new one the words are read. */
 const MAX_INSIDE = 200
 /** How long the earlier value of a rewritten text node is kept. */
@@ -25,6 +26,8 @@ export class Witnesses {
   private rewrites: Witness[] = []
   /** Elements that came to the page, for those that came where nobody could see them. */
   private births: { element: Element; at: number }[] = []
+  /** The uids in each element that was taken out of the page. */
+  private departures: { uids: Set<string>; at: number }[] = []
   /** What a text node said before the page rewrote it. Never leaves the page. */
   private oldTexts = new WeakMap<Node, { text: string; at: number }>()
 
@@ -58,6 +61,11 @@ export class Witnesses {
     return this.births
       .filter(({ at, element }) => at >= since && element.isConnected)
       .map(({ element }) => element)
+  }
+
+  /** What left the page since then, by the element that was taken out. */
+  goneSince(since: number): Set<string>[] {
+    return this.departures.filter(({ at }) => at >= since).map(({ uids }) => uids)
   }
 
   /**
@@ -133,6 +141,7 @@ export class Witnesses {
       return new Set(changed.map((word) => fingerprint(this.salt, wordToken(word))))
     }
     this.keepBirths(record)
+    this.keepDepartures(record)
     const texts = [...record.addedNodes, ...record.removedNodes].filter(
       (node): node is Text => node.nodeType === Node.TEXT_NODE,
     )
@@ -145,6 +154,17 @@ export class Witnesses {
   private keepOldText({ target, oldValue }: MutationRecord) {
     if (oldValue === null || this.oldText(target) !== undefined) return
     this.oldTexts.set(target, { text: oldValue, at: performance.now() })
+  }
+
+  private keepDepartures({ removedNodes }: MutationRecord) {
+    for (const node of removedNodes) {
+      if (!(node instanceof Element) || isForeign(node)) continue
+      const all = [node, ...node.querySelectorAll("*")]
+      const uids = new Set(all.flatMap((element) => this.registry.find(element) ?? []))
+      if (uids.size > 1) this.departures.push({ uids, at: performance.now() })
+    }
+    const extra = this.departures.length - MAX_DEPARTURES
+    if (extra > 0) this.departures.splice(0, extra)
   }
 
   private keepBirths({ addedNodes }: MutationRecord) {
