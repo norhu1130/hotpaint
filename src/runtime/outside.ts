@@ -10,19 +10,30 @@ type Sources = {
   rules: StyleRules
   /** When the change of an element was last shown, by uid. */
   presented: Map<string, number>
+  /** Whether a word is one of any recent edit. */
+  isKnown: (token: string) => boolean
+  /** The last input of the user. What follows it can be its effect. */
+  userAt: number
 }
+
+/** An element that is rewritten this often in a minute is the page at work. */
+const OFTEN = 3
+const MINUTE = 60_000
+/** This soon after an input a change can be its effect. */
+const INPUT_EFFECT = 1500
 
 /**
  * What an edit changed where it could not be seen: below or above the part of the page in
  * view. The page itself says so, by the words and class names it rewrote and the elements it
- * added. `touched` also counts what was shown already, `places` is what nobody saw.
+ * added. `touched` also counts what was shown already, `places` is what nobody saw. `unclear` says
+ * that something was rewritten, in view or not, such as a style attribute, and was not shown.
  */
 export function changedOutside(
   edit: Edit,
-  { registry, witnesses, rules, presented }: Sources,
-): { touched: boolean; places: Element[] } {
-  const outside = isAgentOwner(edit.owner) ? registry.outOfView() : []
-  if (outside.length === 0) return { touched: false, places: [] }
+  { registry, witnesses, rules, presented, isKnown, userAt }: Sources,
+): { touched: boolean; places: Element[]; unclear: boolean } {
+  if (!isAgentOwner(edit.owner)) return { touched: false, places: [], unclear: false }
+  const outside = registry.outOfView()
   const since = edit.receivedAt - LATE_WINDOW
   const wasShown = (element: Element) => {
     const uid = registry.find(element)
@@ -58,7 +69,19 @@ export function changedOutside(
       // What contains another one of them speaks for it.
       ![...hit].some((other) => other !== element && other.contains(element)),
   )
-  return { touched: hit.size > 0, places }
+  const often = (element: Element) =>
+    witnesses
+      .rewrittenSince(performance.now() - MINUTE)
+      .filter((rewrite) => rewrite.element === element).length >= OFTEN
+  const unclear = rewritten.some(
+    ({ element, at, tokens }) =>
+      ![...tokens].some(isKnown) &&
+      !(at >= userAt && at - userAt < INPUT_EFFECT) &&
+      !wasShown(element) &&
+      standInFor(element, registry.all()) !== undefined &&
+      !often(element),
+  )
+  return { touched: hit.size > 0, places, unclear }
 }
 
 /** The followed element that stands for one that was touched. */

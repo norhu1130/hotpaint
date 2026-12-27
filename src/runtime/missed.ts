@@ -1,4 +1,4 @@
-import { foldChange } from "./diff"
+import { foldChange, styleActions } from "./diff"
 import { withSteps } from "./steps"
 import type { Rect, Snapshot, TargetChange } from "./types"
 
@@ -41,6 +41,14 @@ function join(older: TargetChange, newer: TargetChange): TargetChange | null {
   return { uid, before: after, after, actions: [{ kind: "appear", uid }] }
 }
 
+/** The same change, measured from the look that is known of its place. */
+function since(before: Snapshot, { uid, after }: TargetChange): TargetChange {
+  const actions = styleActions({ ...before, interaction: after.interaction }, after)
+  if (before.text !== after.text)
+    actions.unshift({ kind: "text", uid, before: before.text, after: after.text })
+  return { uid, before, after, actions }
+}
+
 /** Edits that were made while nobody was looking, one entry for each place. */
 export class Missed {
   private list: MissedEdit[] = []
@@ -61,7 +69,7 @@ export class Missed {
   }
 
   private merge(edit: MissedEdit, isNew: boolean) {
-    const { change } = edit
+    let { change } = edit
     // A remounted element has a new uid. The change still knows the old one.
     const index = this.list.findIndex(
       ({ change: { uid } }) => uid === change.uid || uid === change.before.uid,
@@ -72,6 +80,8 @@ export class Missed {
       return
     }
     // Only the place is known of the newer one, and what is kept says more.
+    if (edit.still && !known.still && !has(known.change, "leave"))
+      change = since(known.change.after, change)
     if (edit.still && change.actions.length === 0) {
       known.certain ||= edit.certain
       return

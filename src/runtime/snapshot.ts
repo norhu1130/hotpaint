@@ -74,6 +74,17 @@ export const EXCLUDED = [
 
 export const isExcluded = (element: Element) => element.closest(EXCLUDED) !== null
 
+/**
+ * The text of an element as a whole and in its pieces. Next to a `<b>` or a link, the source has
+ * only the piece.
+ */
+export function textsOf(element: Element): string[] {
+  const pieces = [...element.childNodes].flatMap((node) =>
+    node.nodeType === Node.TEXT_NODE ? [normalizeText(node.nodeValue ?? "")] : [],
+  )
+  return [...new Set([ownText(element), ...pieces])].filter((text) => text !== "")
+}
+
 export function ownText(element: Element): string {
   let text = ""
   for (const node of element.childNodes)

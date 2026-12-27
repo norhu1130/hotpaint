@@ -1,4 +1,4 @@
-import { nameOf } from "../shared/agents"
+import { colorOf, nameOf } from "../shared/agents"
 import { EASE_BOTH, EASE, type Clock } from "./timing"
 
 const WIDTH = 22
@@ -18,9 +18,12 @@ export class Cursor {
 
   constructor(
     layer: HTMLElement,
-    /** The agent to name on the tag, or null for no tag. */
-    private agent: string | null,
+    /** The agent whose color the pointer has. */
+    agent: string | null,
+    /** One tag is enough for several pointers of one edit. */
+    private named: boolean,
   ) {
+    const color = colorOf(agent ?? "claude")
     this.pointer.className = "pointer"
     const svg = document.createElementNS(SVG_NS, "svg")
     svg.setAttribute("width", String(WIDTH))
@@ -28,14 +31,15 @@ export class Cursor {
     svg.setAttribute("viewBox", `0 0 ${WIDTH} ${HEIGHT}`)
     const path = document.createElementNS(SVG_NS, "path")
     path.setAttribute("d", "M2 2 L19.5 12.6 L11.6 14.5 L7.4 23 Z")
-    path.setAttribute("fill", "#FF5C35")
+    path.setAttribute("fill", color)
     path.setAttribute("stroke", "#fff")
     path.setAttribute("stroke-width", "1.5")
     path.setAttribute("stroke-linejoin", "round")
     svg.append(path)
     this.pointer.append(svg)
     this.tag.className = "tag"
-    this.tag.textContent = agent === null ? "" : nameOf(agent)
+    this.tag.textContent = agent !== null && named ? nameOf(agent) : ""
+    this.tag.style.background = `color-mix(in srgb, ${color} 18%, #fff)`
     this.remark.className = "note"
     this.tag.append(this.remark)
     layer.append(this.pointer, this.tag)
@@ -50,7 +54,7 @@ export class Cursor {
     const entering = this.at === null
     this.at = { x, y }
     this.pointer.style.display = "block"
-    if (this.agent !== null) this.tag.style.display = "block"
+    if (this.named) this.tag.style.display = "block"
     const opacity = entering ? [0, 1] : [1, 1]
     await Promise.all(
       (
@@ -97,7 +101,7 @@ export class Cursor {
 
   /** Name tag without a pointer, for stationary cues. */
   label(x: number, y: number) {
-    if (this.agent === null) return
+    if (!this.named) return
     this.tag.style.display = "block"
     const box = this.tag.getBoundingClientRect()
     const top = y - box.height - 5

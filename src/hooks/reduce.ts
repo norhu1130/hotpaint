@@ -145,6 +145,18 @@ function agentOf(
   return about !== "idle" && !asString(input.tool_use_id) ? null : declared
 }
 
+/** What goes on in the background of Claude Code and writes files with tools of its own. */
+const WORKERS = new Set(["subagent", "teammate", "workflow"])
+
+/** Of a tool: it runs in a subagent. Of the end of a turn: subagents are still at work. */
+function isOfSubagent(phase: Phase, { agent_id, background_tasks }: Record<string, unknown>) {
+  if (phase !== "idle") return asString(agent_id) !== null
+  return (
+    Array.isArray(background_tasks) &&
+    background_tasks.some((task) => WORKERS.has(asString(asRecord(task).type) ?? ""))
+  )
+}
+
 /**
  * Reduce the hook payload of a coding agent to what the bridge needs to tell whose a file
  * change is: that a tool began or ended, when, and which one file it writes if it names one.
@@ -210,5 +222,6 @@ export function reduceHook(
     ...(file ? { file: fileAlias(context.token, file) } : {}),
     at: context.now,
     ...(spanMs === undefined ? {} : { spanMs }),
+    ...(isOfSubagent(phase, input) ? { sub: true } : {}),
   }
 }

@@ -36,8 +36,19 @@ test("E63 the tag names the agent that made the edit", async ({ app }) => {
   expect(samples.some((s) => s.marked === "Card title")).toBe(true)
 })
 
-test("E64 two agents at once each get their own name", async ({ app }) => {
+test("E64 two agents at once each get their own name and color", async ({ app }) => {
   await app.open("/live")
+  const colors = await app.page.evaluateHandle(() => {
+    const seen = new Set<string>()
+    const look = () => {
+      const root = document.querySelector("hotpaint-overlay")!.shadowRoot!
+      const [tag, arrow] = [root.querySelector(".tag"), root.querySelector(".pointer path")]
+      if (tag && arrow) seen.add(`${tag.textContent} ${arrow.getAttribute("fill")}`)
+      requestAnimationFrame(look)
+    }
+    look()
+    return seen
+  })
   const id = randomUUID()
   const patch = {
     tool_name: "apply_patch",
@@ -59,6 +70,7 @@ test("E64 two agents at once each get their own name", async ({ app }) => {
       ),
     ])
     .toEqual([expect.stringMatching(/^Codex/), expect.stringMatching(/^Claude/)])
+  expect(await colors.evaluate((seen) => [...seen])).toEqual(["Codex #10A37F", "Claude #FF5C35"])
 })
 
 test("E65 an agent without hooks is named while it runs through hotpaint run", async ({ app }) => {

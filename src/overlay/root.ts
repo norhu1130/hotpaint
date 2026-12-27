@@ -49,6 +49,8 @@ const CSS = `
   background: #FFE3DA; color: #171717; font: 600 11px/14px system-ui, sans-serif; white-space: nowrap; }
 .dock { position: absolute; right: ${INSET}px; bottom: ${INSET}px; display: flex; flex-wrap: wrap;
   justify-content: flex-end; gap: 8px; max-width: calc(100vw - ${2 * INSET}px); white-space: nowrap; }
+.lost { opacity: .75; }
+.lost[hidden] { display: none; }
 .missed { display: flex; }
 .missed[hidden] { display: none; }
 .missed .offer { border-radius: 0; }
@@ -109,6 +111,7 @@ export class Stage {
   constructor(
     parents: { proxies: HTMLElement; selections: HTMLElement; pointers: HTMLElement },
     agent: string | null,
+    named: boolean,
   ) {
     const outline = this.guides
     const pointer = document.createElement("div")
@@ -118,7 +121,7 @@ export class Stage {
     parents.selections.append(outline)
     parents.pointers.append(pointer)
     this.selection = new Selection(outline)
-    this.cursor = new Cursor(pointer, agent)
+    this.cursor = new Cursor(pointer, agent, named)
   }
 
   remove() {
@@ -139,6 +142,7 @@ export class Overlay {
   private showNext = document.createElement("button")
   private showAll = document.createElement("button")
   private dismiss = document.createElement("button")
+  private lost = document.createElement("button")
   /** Old text of edits that are still waiting for their turn. */
   readonly holds = document.createElement("div")
   private layers = {
@@ -170,7 +174,7 @@ export class Overlay {
     this.chip.className = "chip"
     this.chip.type = "button"
     this.chip.append(dot, this.status)
-    for (const button of [this.showNext, this.showAll, this.dismiss]) {
+    for (const button of [this.showNext, this.showAll, this.dismiss, this.lost]) {
       button.className = "offer"
       button.type = "button"
     }
@@ -180,7 +184,11 @@ export class Overlay {
     this.missed.hidden = true
     this.missed.append(this.showNext, this.showAll, this.dismiss)
     this.dock.className = "dock"
-    this.dock.append(this.missed, this.chip)
+    this.lost.classList.add("lost")
+    this.lost.hidden = true
+    this.lost.title =
+      "An agent edited files, and Hotpaint could not tell what that changed on this page. Click to dismiss."
+    this.dock.append(this.missed, this.lost, this.chip)
     if (controls) {
       this.chip.addEventListener("click", controls.toggle)
       const settings = new SettingsPanel(controls.settings, controls.change)
@@ -231,6 +239,14 @@ export class Overlay {
     this.placeChip()
   }
 
+  /** Says that edits were not found, so that none is dropped without a word. */
+  setLost(count: number, dismiss: () => void) {
+    this.lost.hidden = count === 0
+    this.lost.textContent = `${count} ${count === 1 ? "edit" : "edits"} not located ×`
+    this.lost.onclick = dismiss
+    this.placeChip()
+  }
+
   /** Stack above anything the app or Next.js already keeps in this corner. */
   private placeChip() {
     this.dock.style.bottom = `${INSET}px`
@@ -251,10 +267,10 @@ export class Overlay {
     }
   }
 
-  /** `agent` is the name on the tag, if there is one. One tag is enough for several pointers of one edit. */
-  stage(agent: string | null): Stage {
+  /** `agent` gives the pointer its color, and its tag the name if it is to have one. */
+  stage(agent: string | null, named: boolean): Stage {
     this.ensureMounted()
-    return new Stage(this.layers, agent)
+    return new Stage(this.layers, agent, named)
   }
 
   clear() {

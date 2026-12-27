@@ -4,6 +4,8 @@ import type { HookV2, Owner } from "../shared/protocol"
 const SLACK = 400
 /** A formatter or a save hook rewrites the file right after the edit. */
 const FOLLOW_UP = 2000
+/** How long a tool ran that wrote one file, when only its end is known and not its duration. */
+const UNKNOWN_SPAN = 3000
 const CLOSED_TTL = 30_000
 /** A tool that never reports its end, because the session was killed. */
 const OPEN_TTL = 10 * 60_000
@@ -12,7 +14,15 @@ const RUN_TTL = 10_000
 export const RUN_TOOL = "hotpaint-run"
 const MAX_OPS = 256
 
-type Op = { agent: string; tool: string; file?: string; from: number; seen: number; to?: number }
+type Op = {
+  agent: string
+  tool: string
+  file?: string
+  sub?: true
+  from: number
+  seen: number
+  to?: number
+}
 
 /** A change of a file, with the alias a hook would use for that file. */
 export type Written = { file: string; alias: string; at: number }
@@ -31,7 +41,9 @@ export class Owners {
     if (hook.phase === "idle") {
       // A tool that was denied or interrupted never reports its end.
       for (const [other, open] of this.ops)
-        if (other.startsWith(`${hook.session}/`) && open.to === undefined) open.to = hook.at
+        if (other.startsWith(`${hook.session}/`) && open.to === undefined)
+          // A subagent in the background works on when the turn of its agent has ended.
+          if (!(hook.sub && open.sub)) open.to = hook.at
     } else if (hook.phase === "prepare") {
       // A beginning after an end is a new run under an old name.
       if (!op || op.to !== undefined)
@@ -39,13 +51,15 @@ export class Owners {
           agent: hook.agent,
           tool: hook.tool,
           file: hook.file,
+          sub: hook.sub,
           from: hook.at,
           seen: hook.at,
         })
       else op.seen = hook.at
     } else {
       // An end without a beginning still tells when the tool ran.
-      const from = op?.from ?? hook.at - (hook.spanMs ?? 0)
+      const from =
+        op?.from ?? hook.at - (hook.spanMs ?? (hook.file === undefined ? 0 : UNKNOWN_SPAN))
       this.ops.set(key, {
         agent: op?.agent ?? hook.agent,
         tool: hook.tool,

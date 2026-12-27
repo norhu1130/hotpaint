@@ -10,6 +10,7 @@ import { hookFile, hookState, missingHookKeys } from "../../src/cli/managed"
 import { readManifest, writeManifest } from "../../src/cli/manifest"
 import { remove } from "../../src/cli/remove"
 import { deliver, findApps } from "../../src/hooks/deliver"
+import plugin from "../../src/hooks/opencode"
 import {
   discoveryPath,
   readDiscovery,
@@ -251,4 +252,22 @@ describe("the apps an agent can be working on", () => {
     await deliver({ ...readDiscovery(web)!, port }, {} as never)
     expect(performance.now() - began).toBeLessThan(300)
   })
+})
+
+test("OpenCode waits for all apps at once, and not for one after another", async () => {
+  const { top, web, docs } = repository()
+  const server = createServer(() => {})
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
+  const { port } = server.address() as AddressInfo
+  for (const [i, app] of [web, docs].entries())
+    writeDiscovery(app, { v: 1, run: `run-${i}`, port, token: "t", pid: process.pid })
+  const hooks = await plugin.server({ directory: top })
+  const started = performance.now()
+  await hooks["tool.execute.before"]({ tool: "edit", sessionID: "s", callID: "c" }, { args: {} })
+  const waited = performance.now() - started
+  server.closeAllConnections()
+  server.close()
+  for (const app of [web, docs]) removeDiscovery(app, readDiscovery(app)!.run)
+  expect(waited).toBeGreaterThan(1000)
+  expect(waited).toBeLessThan(2000)
 })

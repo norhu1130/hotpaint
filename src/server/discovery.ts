@@ -92,6 +92,35 @@ function readFrom(path: string): Discovery | null {
   }
 }
 
+/** The folder of a dead server can be there again, so its record is kept for this long. */
+const FORGET = 24 * 60 * 60_000
+
+/** A server that was killed leaves its record, and every hook reads all of them. */
+function sweep() {
+  for (const name of readdirSync(directory())) {
+    if (!name.endsWith(".json")) continue
+    const path = join(directory(), name)
+    const known = readFrom(path)
+    if (!known || isRunning(known.pid)) continue
+    const isGone = known.root !== undefined && !existsSync(known.root)
+    try {
+      if (isGone || Date.now() - lstatSync(path).mtimeMs > FORGET) rmSync(path, { force: true })
+    } catch {
+      // Another server that starts now was faster.
+    }
+  }
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // One of another user may not be asked, but it is there.
+    return (error as NodeJS.ErrnoException).code !== "ESRCH"
+  }
+}
+
 /** Publish complete contents in one step. Returns false when a file is already there. */
 export function writeDiscovery(root: string, discovery: Discovery): boolean {
   const folder = directory()
@@ -100,6 +129,7 @@ export function writeDiscovery(root: string, discovery: Discovery): boolean {
     if (lstatSync(folder).uid !== process.getuid?.()) throw new Error("unsafe runtime directory")
     chmodSync(folder, 0o700)
   }
+  sweep()
   const path = discoveryPath(root)
   const app = realpathSync.native(root)
   const contents = { ...discovery, root: app, repository: repositoryOf(app) }

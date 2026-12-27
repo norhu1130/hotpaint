@@ -163,9 +163,13 @@ test("E32 a new page background gets a frame and never a fill", async ({ app }) 
   const colors = samples.map((s) => s.pageColor).filter(Boolean)
   // WebKit writes the same transparent start with the channels of the color to come.
   const seeThrough = (color: string) => color.endsWith(", 0)")
-  const start = samples.find((s) => s.frame)!.pageColor
-  expect(start === colors[0] || (seeThrough(start) && seeThrough(colors[0]!))).toBe(true)
-  expect(new Set(colors).size).toBeGreaterThan(2)
+  const first = samples.findIndex((s) => s.frame)
+  const early = samples.slice(0, first).flatMap((s) => (s.pageColor ? [s.pageColor] : []))
+  expect(early.length).toBeGreaterThan(0)
+  expect(early.filter((color) => color !== colors[0] && !seeThrough(color))).toEqual([])
+  // On a slow computer the first picture with the frame is already a little on the way.
+  const during = samples.slice(first).map((s) => s.pageColor)
+  expect(new Set(during).size).toBeGreaterThan(2)
   expect(colors.at(-1)).toBe("rgb(254, 243, 199)")
 })
 

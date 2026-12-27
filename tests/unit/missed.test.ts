@@ -56,6 +56,15 @@ describe("edits nobody saw", () => {
     expect(change.via!.map((look) => look.text)).toEqual(["3", "4", "5"])
   })
 
+  test("a place that is only pointed out later keeps the look it started from", () => {
+    const missed = new Missed()
+    missed.add(about(text(a, b)))
+    missed.add(about(came(c), { still: true }))
+    const { change, still } = missed.take("/")!
+    expect(still).toBeUndefined()
+    expect(change.actions).toEqual([{ kind: "text", uid: "a", before: "One", after: "Three" }])
+  })
+
   test("an edit that was taken back is not worth a look", () => {
     const missed = new Missed()
     missed.add(about(text(a, b)))

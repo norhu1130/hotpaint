@@ -314,9 +314,11 @@ test("E17b reduced motion shows a stationary outline", async ({ app }) => {
 
 test("E17c Escape clears a running cue at once", async ({ app }) => {
   await app.open()
-  await app.edit(HERO, ...H1)
+  // The cue can be over by the time the last hook has ended.
+  const edit = app.edit(HERO, ...H1)
   await app.page.waitForFunction(() => window.samples.at(-1)!.marked)
   await app.page.keyboard.press("Escape")
+  await edit
   // One or two frames, in which the overlay is emptied.
   await app.page.waitForTimeout(50)
   const samples = await app.quiet(800)

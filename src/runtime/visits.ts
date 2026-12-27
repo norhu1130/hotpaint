@@ -1,6 +1,6 @@
 import { fingerprint, normalizeText, textToken, wordToken } from "../shared/protocol"
 import { styleActions } from "./diff"
-import { ownText } from "./snapshot"
+import { textsOf } from "./snapshot"
 import type { Frame, Snapshot, TargetChange } from "./types"
 
 const MAX_VISITS = 20
@@ -28,7 +28,7 @@ export class Visits {
   private pages = new Map<string, Visit>()
 
   note(page: string, elements: Element[], rules: Visit["rules"], looks: Frame) {
-    const texts = new Set(elements.map(ownText))
+    const texts = new Set(elements.flatMap(textsOf))
     const classes = new Set(elements.map(classOf))
     this.pages.delete(page)
     this.pages.set(page, { at: performance.now(), texts, classes, rules, looks })
@@ -73,8 +73,14 @@ export function classFinder(
       : runsOf(names).map(textToken)
     return { those, tokens: tokens.map((token) => fingerprint(salt, token)) }
   })
-  return (added) =>
-    marked.flatMap(({ those, tokens }) => (tokens.some((token) => added.has(token)) ? those : []))
+  const byToken = new Map<string, number[]>()
+  marked.forEach(({ tokens }, i) => {
+    for (const token of tokens) byToken.set(token, [...(byToken.get(token) ?? []), i])
+  })
+  return (added) => {
+    const found = new Set([...added].flatMap((token) => byToken.get(token) ?? []))
+    return [...found].sort((a, b) => a - b).flatMap((i) => marked[i]!.those)
+  }
 }
 
 /**

@@ -161,16 +161,33 @@ const movedWithParent = (change: Raw, tree: Tree) =>
     (parent) => (parent.dx !== 0 || parent.dy !== 0) && sameMove(parent, change),
   )
 
+const lengths = (value: string) => (value.match(/-?[\d.]+/g) ?? []).map(Number)
+
+/** How much its margins changed, which its own width does not tell. */
+function gained({ actions }: Raw): number {
+  for (const action of actions)
+    if (action.kind === "style" && action.property === "margin") {
+      const from = lengths(action.from)
+      return lengths(action.to).reduce((sum, to, i) => sum + Math.abs(to - (from[i] ?? 0)), 0)
+    }
+  return 0
+}
+
 /** Pushed along by something that changed size, or by inserted and removed content. */
 function isPushed(change: Raw, tree: Tree, causes: Raw[], structural: boolean): boolean {
   const vertical = Math.abs(change.dx) < MOVE_THRESHOLD
   const horizontal = Math.abs(change.dy) < MOVE_THRESHOLD
   if (vertical && structural) return true
+  // What gets wider by 20 pixels pushes nothing further than that.
+  const reach = causes.reduce((sum, cause) => sum + Math.abs(cause.dw) + gained(cause), TOLERANCE)
   return causes.some(
     (cause) =>
       (cause === change || !tree.isInside(change, cause)) &&
       ((vertical && Math.abs(cause.dh) >= 1) ||
-        (horizontal && Math.abs(cause.dw) >= 1 && reachesAcross(cause, change, tree))),
+        (horizontal &&
+          Math.abs(cause.dw) >= 1 &&
+          (cause === change || Math.abs(change.dx) <= reach) &&
+          reachesAcross(cause, change, tree))),
   )
 }
 

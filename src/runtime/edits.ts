@@ -24,12 +24,22 @@ export type Edit = {
   kind: Notice["kind"]
   /** Path of the page that was open when it was made. */
   page: string
+  notice: Notice
   tokens: Set<string>
   added: Set<string>
   receivedAt: number
   deadline: number
   /** Best level shown for this edit so far. */
   shown?: Level
+  /**
+   * What was shown is the work of this very edit. Maybe, when several were made at that time and
+   * the source does not tell whose it is.
+   */
+  own?: "surely" | "maybe"
+  /** The page changed in its time and could not be compared, or nothing explained the change. */
+  blind?: boolean
+  /** The page changed while the edit was taken for one of the developer. */
+  spent?: boolean
 }
 
 /** File changes that the page has not caught up with yet. */
@@ -42,6 +52,7 @@ export class Edits {
       owner: notice.owner,
       kind: notice.kind,
       page,
+      notice,
       tokens: new Set([...notice.removed, ...notice.added]),
       added: new Set(notice.added),
       receivedAt: now,
@@ -54,6 +65,10 @@ export class Edits {
   setOwner(seq: number, owner: Owner) {
     const edit = this.list.find((candidate) => candidate.seq === seq)
     if (edit) edit.owner = owner
+  }
+
+  drop(seq: number) {
+    this.list = this.list.filter((edit) => edit.seq !== seq)
   }
 
   get open(): Edit[] {
@@ -72,27 +87,40 @@ export class Edits {
     this.list = []
     return all
   }
+
+  /** Take out the ones of which nothing was shown, to deal with them later. */
+  putOff(): Edit[] {
+    const waiting = this.list.filter((edit) => !edit.shown)
+    this.list = this.list.filter((edit) => edit.shown)
+    return waiting
+  }
 }
 
 /**
- * The agent behind a change. With several at work it is the one whose edit has the words of
- * the change in it, and otherwise the one that edited last.
+ * Who made each of these changes, when several agents work at the same time: the one whose
+ * edit names the change in it. For a change that nobody names, such as a number in a style
+ * object, those come first whose edit is not seen in any other change, and of them the one
+ * that edited last.
  */
-export function authorOf(
-  change: TargetChange,
+export function authorsOf(
+  changes: TargetChange[],
   edits: Edit[],
   salt: string,
   evidence: Map<string, Set<string>>,
-): string | null {
+): (change: TargetChange) => string {
   const theirs = edits.filter((edit) => isAgentOwner(edit.owner)).reverse()
-  const marks = [...(evidence.get(change.uid) ?? [])]
-  for (const text of [change.before.text, change.after.text])
-    if (text !== "") marks.push(fingerprint(salt, textToken(text)))
-  const named = theirs.find((edit) => marks.some((mark) => edit.tokens.has(mark)))
-  return (named ?? theirs[0])?.owner ?? null
+  const naming = (change: TargetChange) => {
+    const marks = [...(evidence.get(change.uid) ?? [])]
+    for (const text of [change.before.text, change.after.text])
+      if (text !== "") marks.push(fingerprint(salt, textToken(text)))
+    return theirs.find((edit) => marks.some((mark) => edit.tokens.has(mark)))
+  }
+  const seen = new Set(changes.map(naming))
+  const rest = theirs.find((edit) => !seen.has(edit)) ?? theirs[0]
+  return (change) => (naming(change) ?? rest)!.owner!
 }
 
-type Choice = {
+export type Choice = {
   /** The ones to show at once. */
   changes: TargetChange[]
   /** Also those beyond the limit. */

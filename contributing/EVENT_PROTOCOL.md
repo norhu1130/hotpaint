@@ -75,10 +75,11 @@ type HookV2 = {
   file?: string // alias of the one file an Edit, Write or NotebookEdit names
   at: number // start of the hook process, Unix ms
   spanMs?: number // duration_ms of the tool, when reported
+  sub?: true // a tool of a subagent, or a turn after which subagents go on
 }
 ```
 
-A tool that names a file is reported only when that file is a UI file and no dependency. It may be outside of the project, in a shared package. The hook does not know which of those are watched, so the bridge decides: an identifier that fits no watched file has no effect. `idle` comes from the Stop hook and closes every tool the session left open, because a denied or interrupted tool never reports its end.
+A tool that names a file is reported only when that file is a UI file and no dependency. It may be outside of the project, in a shared package. The hook does not know which of those are watched, so the bridge decides: an identifier that fits no watched file has no effect. `idle` comes from the Stop hook and closes every tool the session left open, because a denied or interrupted tool never reports its end. The tools of subagents (`agent_id`) stay open when `background_tasks` of the Stop hook of Claude Code lists a subagent, a teammate or a workflow.
 
 ## Ownership
 
@@ -88,14 +89,14 @@ Recorded sessions show that the hooks of an Edit arrive about 20 ms after the fi
 | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | The change falls between the beginning and the end of a tool, with 400 ms of slack. A tool that names a file owns only that file | Claude                                                                                                               |
 | A tool has begun and not ended                                                                                                   | Claude, at once. This is how the edit of a long shell command is shown when it happens and not when the command ends |
-| Only the end of a tool is known                                                                                                  | Its beginning is taken from `spanMs`                                                                                 |
+| Only the end of a tool is known                                                                                                  | Its beginning is taken from `spanMs`. Without it, a tool that names a file is taken to have run for 3 s              |
 | The same file changes again within 2 s of a change of Claude                                                                     | Claude. Formatters and save hooks                                                                                    |
 | Nothing claims the change within 600 ms                                                                                          | The developer                                                                                                        |
 | A tool never ends                                                                                                                | It stops owning changes at the next Stop, or after 10 minutes                                                        |
 
 ## Transport
 
-- Hook to bridge: POST /v1/events with JSON and a private bearer capability read from discovery. At most 8 KiB. 202 when accepted. Unknown fields, a wrong run and a missing capability are rejected. Nothing is persisted.
+- Hook to bridge: POST /v1/events with JSON and a private bearer capability read from discovery. The hook waits up to 1200 ms for the answer, as a dev server that compiles is slow. A server that starts removes the discovery records of servers that no longer run, when their folder is gone or the record is older than a day, because every hook reads all records. At most 8 KiB. 202 when accepted. Unknown fields, a wrong run and a missing capability are rejected. Nothing is persisted.
 - Bridge to tab: WebSocket /v1/live with the public run ID. Allowed origin and current run are checked. No wildcard CORS. With Vite the same socket is also at `<base>@hotpaint/live` on the dev server, so a content security policy that lets Vite in lets Hotpaint in too. The page tries that address as it loaded the client from, then on `localhost` with the port of Vite, then the bridge itself. Allowed origins: with Next.js, `localhost` and `127.0.0.1` on the port of the app. With Vite, any port of `localhost`, `*.localhost`, `127.0.0.1` and `[::1]`, because a backend can serve the page, and what `server.cors.origin` and `server.allowedHosts` name. `cors: true` and `*` name nothing. Every connected tab receives every change.
 - Liveness: GET /v1/health?run=<run> answers 204 for the current run and 404 otherwise, with an empty body. The run and the page origin are not secrets on the local machine, so the tab side is not authenticated against local programs.
 - Status, for `hotpaint doctor`: GET /v1/status with the same bearer capability as the hooks answers `{"tabs": 1, "agents": {"codex": 1766443200000}}`: the number of connected pages, and by agent when one of its hooks last reported. Reports of `hotpaint run` do not count. At most 32 agents.
@@ -112,7 +113,7 @@ type Notice = {
 type ServerMessage =
   | { type: "hello"; run: string; salt: string; seq: number }
   | { type: "change"; notice: Notice; replayed: boolean }
-  | { type: "owner"; seq: number; owner: string }
+  | { type: "owner"; seq: number; owner: string } // can come a second time, see Journal
 type ClientMessage = { type: "since"; seq: number }
 ```
 
@@ -124,7 +125,13 @@ Only salted fingerprints of these entries are sent. The page fingerprints what i
 
 ### Journal
 
-The bridge keeps the last 64 changes for 10 minutes. A tab stores the number of the last change it has dealt with in `sessionStorage` and asks for what came after it when it connects. A tab that never saw a change asks from the present and gets no history. This is how a page that was reloaded by an edit still learns about that edit.
+The bridge keeps the last 1000 changes for 12 hours, because an agent can work for hours while nobody looks. A tab stores the number of the last change it has dealt with in `sessionStorage` and asks for what came after it when it connects. A tab that never saw a change asks from the present and gets no history. This is how a page that was reloaded by an edit, or was cut off for a while, still learns about that edit. A page that got no connection in eight attempts, which take about half a minute, tries again when its tab is shown again.
+
+A change that no hook claims within 600 ms is the developer's. A hook says when its tool ran, so one that arrives up to 15 seconds later can still correct that, and the tab is told the owner again.
+
+### How an edit ends
+
+The page notes for every edit of an agent how it ended: shown, kept as a missed edit, replaced by a later edit, elsewhere, or lost. Elsewhere means that the page was compared with how it looked before and is the same. When the page may have changed and could not be compared, for example because it was loaded anew, and the edit is not found by its words or class names either, it is lost. Lost edits are counted next to the button, so that none ends without a word.
 
 ## On the page
 
@@ -138,8 +145,8 @@ The bridge keeps the last 64 changes for 10 minutes. A tab stores the number of 
 | The page changes and no notice comes                  | Connected: ignored, with a line in the trail. Without a bridge: neutral outline                                                                                                                                     |
 | Owner is the developer                                | Nothing is shown                                                                                                                                                                                                    |
 | Notice and the page stays the same                    | Nothing is shown. The trail says so                                                                                                                                                                                 |
-| The tab is hidden                                     | Notices are kept and the baseline stays. On return the page is compared with how it was left and the places are outlined without a replay                                                                           |
-| The page was reloaded                                 | No earlier state exists. Elements that carry a text the edits brought in are outlined                                                                                                                               |
+| The tab is hidden                                     | Notices are kept and the baseline stays. On return the page is compared with how it was left and the places are outlined without a replay. Edits that were on their way and cues that were cut off are kept as well |
+| The page was reloaded                                 | No earlier state exists. Elements that carry a text or at least four class names in a row that the edits brought in are outlined                                                                                    |
 
 Which changes are shown is decided by how well they are tied to the edit:
 

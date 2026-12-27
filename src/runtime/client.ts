@@ -56,6 +56,7 @@ async function main() {
       seen: (seq) => connection?.seen(seq),
       resumed,
       comings: () => settings.comings,
+      lost: (count) => overlay.setLost(count, () => watcher.dismissLost()),
       offer: (offer) =>
         overlay.setMissed(offer, {
           next: () => void watcher.showMissed(),

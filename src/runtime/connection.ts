@@ -29,6 +29,7 @@ export class Connection {
     const { signal } = this.listeners
     window.addEventListener("pagehide", () => this.socket?.close(), { signal })
     window.addEventListener("pageshow", (event) => event.persisted && this.open(), { signal })
+    document.addEventListener("visibilitychange", () => this.tryAgain(), { signal })
     this.open()
   }
 
@@ -55,6 +56,13 @@ export class Connection {
     } catch {
       // Without storage a reload forgets, and the edit before it is not pointed out.
     }
+  }
+
+  /** A tunnel to another computer can be down for longer than the attempts take. */
+  private tryAgain() {
+    if (document.visibilityState !== "visible" || this.attempts < MAX_ATTEMPTS) return
+    this.attempts = MAX_ATTEMPTS - this.addresses.length
+    this.open()
   }
 
   private open(): void {

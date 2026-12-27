@@ -134,3 +134,21 @@ test.runIf(existsSync(join(root, "APP/HERO.tsx")))(
     expect(event?.file).toBe(fileAlias("token", "app/Hero.tsx"))
   },
 )
+
+test("a tool of a subagent is marked, and so is a turn that leaves one at work", () => {
+  const of = (over: object) => reduceHook({ ...fixtures[0]!, ...over }, context)
+  expect(of({})).not.toHaveProperty("sub")
+  expect(of({ agent_id: "a1", agent_type: "Explore" })?.sub).toBe(true)
+  const turn = (background_tasks?: unknown) =>
+    of({ hook_event_name: "Stop", background_tasks })?.sub ?? false
+  expect(
+    turn([
+      { id: "1", type: "shell" },
+      { id: "2", type: "subagent" },
+    ]),
+  ).toBe(true)
+  // A server in the background writes nothing for the agent. Older versions say nothing.
+  for (const tasks of [[{ id: "1", type: "shell" }], [], undefined, "x", [null]])
+    expect(turn(tasks)).toBe(false)
+  expect(parseHook(of({ agent_id: "a1" }))?.sub).toBe(true)
+})

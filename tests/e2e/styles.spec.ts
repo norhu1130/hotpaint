@@ -3,7 +3,7 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { dirname, join } from "node:path"
 import { expect, type Page } from "@playwright/test"
-import { App, type Sample } from "./app"
+import { App, breakable, type Sample } from "./app"
 import { test } from "./base"
 import { copyApp, mustRun, REPO, serve, TARBALL, WORK } from "./consumer"
 
@@ -264,7 +264,7 @@ async function running(
   afterInit: (dir: string) => void = () => {},
 ) {
   test.setTimeout(120_000)
-  const dir = join(WORK, `styles ${name}`, "app")
+  const dir = join(WORK, `styles ${name} ${test.info().workerIndex}`, "app")
   mkdirSync(dirname(dir), { recursive: true })
   copyApp(join(REPO, "playground/vite-react"), dir)
   for (const [file, text] of Object.entries(files)) {
@@ -325,9 +325,9 @@ for (const [name, before] of Object.entries(LOADERS))
     })
   })
 
-test("Y3 an app that needs six seconds for an edit", async ({ page }) => {
-  const files = {
-    "vite.config.ts": `import { defineConfig } from "vite"
+/** A server that needs six seconds for an edit. */
+const SLOW = {
+  "vite.config.ts": `import { defineConfig } from "vite"
 import react from "@vitejs/plugin-react"
 const slow = {
   name: "slow",
@@ -339,14 +339,45 @@ const slow = {
 }
 export default defineConfig({ plugins: [react(), slow] })
 `,
-  }
-  await running("slow", files, page, async (app) => {
+}
+
+test("Y3 an app that needs six seconds for an edit", async ({ page }) => {
+  await running("slow", SLOW, page, async (app) => {
     await app.edit("src/App.tsx", "Open until three", "Open until four")
     await expect(page.getByText("Open until four")).toBeVisible({ timeout: 12_000 })
     await expect.poll(async () => (await tagsNow(page)).join()).toContain("Claude")
     expect((await app.trail()).join()).toContain("the page followed late")
     // It is not offered as missed as well.
     await expect(page.locator("hotpaint-overlay .missed")).toBeHidden()
+  })
+})
+
+test("Y18 a style that comes after six seconds is not dropped without a word", async ({ page }) => {
+  const app = readFileSync(join(REPO, "playground/vite-react/src/App.tsx"), "utf8")
+  const plain = '<p id="below">'
+  const files = {
+    ...SLOW,
+    "src/App.tsx": app.replace(plain, '<p id="below" style={{ background: "#dbeafe" }}>'),
+  }
+  await running("slow style", files, page, async (app) => {
+    await app.edit("src/App.tsx", "#dbeafe", "#fecaca")
+    const box = page.locator("#below")
+    await expect(box).toHaveCSS("background-color", "rgb(254, 202, 202)", { timeout: 12_000 })
+    const note = page.getByRole("button", { name: /not located/ })
+    await expect(note).toHaveText("1 edit not located ×")
+  })
+})
+
+test("Y19 the page follows an edit only after the connection is back", async ({ page }) => {
+  await breakable({ page })
+  await running("slow gap", SLOW, page, async (app) => {
+    await page.evaluate(() => window.breakOff(true))
+    await app.edit("src/App.tsx", "Open until three", "Open until four")
+    await page.evaluate(() => window.breakOff(false))
+    await expect(app.chip).toHaveText("Hotpaint · Connected")
+    await expect(page.getByText("Open until four")).toBeVisible({ timeout: 12_000 })
+    await expect.poll(async () => (await tagsNow(page)).join()).toContain("Claude")
+    await expect(page.getByRole("button", { name: /not located/ })).toBeHidden()
   })
 })
 

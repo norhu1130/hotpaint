@@ -12,7 +12,7 @@ import {
 } from "../runtime/types"
 import { recipeOf } from "./describe"
 import { canCopy, canCover, isOnTop, isOpaque, measureText, surfaceOf } from "./facsimile"
-import type { Clock } from "./timing"
+import { startNow, type Clock } from "./timing"
 
 type Part = { element: Element; frames: Keyframe[]; add?: boolean }
 type Resolve = (uid: string) => Element | undefined
@@ -280,6 +280,7 @@ export class Travel {
         this.animations.map((animation) => {
           animation.effect?.updateTiming({ duration: clock.ms(duration), easing })
           animation.play()
+          startNow(animation)
           return animation.finished
         }),
       )

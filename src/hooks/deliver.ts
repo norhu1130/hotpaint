@@ -3,9 +3,10 @@ import { dirname } from "node:path"
 import { readBelow, readDiscovery, type Discovery } from "../server/discovery"
 import type { HookV2 } from "../shared/protocol"
 
-const REQUEST_TIMEOUT = 400
+/** A dev server that compiles can be this slow to answer. The hook itself ends soon after. */
+const REQUEST_TIMEOUT = 1200
 
-type App = { root: string; discovery: Discovery }
+export type App = { root: string; discovery: Discovery }
 
 /**
  * The running apps that an agent can be working on. The first folder is the one it was started

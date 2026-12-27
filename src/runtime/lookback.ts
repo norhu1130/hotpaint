@@ -2,8 +2,8 @@ import type { MissedOffer } from "../overlay/root"
 import { isAgentOwner, normalizeText, type Notice, type Owner } from "../shared/protocol"
 import { MAX_FOCAL } from "./edits"
 import { isMissedEdit, Missed, type MissedEdit } from "./missed"
-import { ruleMatcher, type StyleRules } from "./rules"
-import { ownText, type Registry } from "./snapshot"
+import { ruleFinder, type StyleRules } from "./rules"
+import { textsOf, type Registry } from "./snapshot"
 import type { TargetChange } from "./types"
 import { classFinder, sinceVisit, type Visit } from "./visits"
 import type { Witnesses } from "./witnesses"
@@ -12,10 +12,12 @@ import type { Witnesses } from "./witnesses"
 const ARRIVAL = 8000
 const MAX_ELSEWHERE = 50
 const MAX_SELECTORS = 50
+const MAX_OWN = 50
 const STORAGE_KEY = "hotpaint:missed"
 
 /** An edit that changed nothing on the page that was open: only what it wrote is known. */
 type Elsewhere = {
+  seq: number
   owner: string
   page: string
   kind: Notice["kind"]
@@ -27,6 +29,8 @@ type Elsewhere = {
   reloaded?: boolean
 }
 
+type Place = { element: Element; change: TargetChange | undefined }
+
 type LookbackHost = {
   registry: Registry
   witnesses: Witnesses
@@ -35,6 +39,8 @@ type LookbackHost = {
   page: () => string
   revision: () => number
   touring: () => boolean
+  /** An edit that belonged to no page so far was found. */
+  placed: (seq: number) => void
   offer: (offer: MissedOffer) => void
   log: (line: string) => void
 }
@@ -50,8 +56,15 @@ export class Lookback {
   private arrivingUntil = -Infinity
   /** What that page was like when it was left. */
   private visit: Visit | undefined
-  /** When the developer last edited something. */
-  private ownAt = -Infinity
+  /** Changed style rules that were found on it. */
+  private told = new Set<string>()
+  /** When the developer edited something, by the number of the edit. */
+  private own = new Map<number, number>()
+  /** What the open page says, for all edits that are put aside at once. */
+  private here: Set<string> | null = null
+  private changedRules: string[] | null = null
+  private isSearchDue = false
+  private isFinishing = false
   /** Somebody is back, and is offered what may have been missed. */
   private offering = false
 
@@ -172,13 +185,24 @@ export class Lookback {
    * The developer edited something. A rule that changed does not say whose work it is, so from
    * a time with such an edit in it no rule is taken for the work of an agent.
    */
-  noteOwn() {
-    this.ownAt = performance.now()
+  noteOwn(seq: number) {
+    this.own.set(seq, performance.now())
+    if (this.own.size > MAX_OWN) this.own.delete(this.own.keys().next().value!)
+  }
+
+  /** It was one of an agent after all. */
+  forgetOwn(seq: number) {
+    this.own.delete(seq)
+  }
+
+  private get ownAt(): number {
+    return Math.max(-Infinity, ...this.own.values())
   }
 
   /** A page was entered, whose contents may still be on their way. */
   enter(visit?: Visit) {
     this.visit = visit
+    this.told.clear()
     this.arrivingUntil = performance.now() + ARRIVAL
   }
 
@@ -195,18 +219,40 @@ export class Lookback {
     if (waiting.length === 0) return
     const texts = this.texts().filter(({ text }) => !this.visit?.texts.has(text))
     const styled = this.styledBy()
+    const placed = new Set<Element>()
     let found = 0
+    const keep = ({ element, change }: Place, owner: string) => {
+      found++
+      placed.add(element)
+      if (change) this.missed.add({ change, label: owner, page, certain: true })
+      else this.pointOut(element, owner, false)
+    }
+    const unplaced: Elsewhere[] = []
     for (const edit of waiting) {
       const added = new Set(edit.page === page ? edit.fresh : edit.added)
-      const written = texts.filter(({ token }) => added.has(token)).slice(0, MAX_FOCAL)
-      const painted = written.length > 0 ? [] : styled(edit, added)
-      if (written.length + painted.length === 0) continue
-      this.elsewhere = this.elsewhere.filter((other) => other !== edit)
-      found += written.length + painted.length
-      for (const { element } of written) this.pointOut(element, edit.owner)
-      for (const { element, change } of painted)
-        if (change) this.missed.add({ change, label: edit.owner, page, certain: true })
-        else this.pointOut(element, edit.owner, false)
+      const carriers = texts.filter(({ token }) => added.has(token)).map(({ element }) => element)
+      const written = [...new Set(carriers)].slice(0, MAX_FOCAL)
+      const painted = written.length > 0 ? [] : styled.by(edit, added)
+      if (written.length + painted.length === 0) {
+        if (edit.kind === "style") unplaced.push(edit)
+        continue
+      }
+      this.forget(edit)
+      this.host.placed(edit.seq)
+      found += written.length
+      for (const element of written) {
+        placed.add(element)
+        this.pointOut(element, edit.owner)
+      }
+      for (const place of painted) keep(place, edit.owner)
+    }
+    const ruled = unplaced.length > 0 ? styled.sinceVisit() : []
+    if (ruled.length > 0) {
+      const { owner } = unplaced.at(-1)!
+      for (const place of ruled) if (!placed.has(place.element)) keep(place, owner)
+      for (const { seq } of unplaced) this.host.placed(seq)
+      // Which of several changed the rules is not known. The others can be of the next page.
+      if (unplaced.length === 1) this.forget(unplaced[0]!)
     }
     if (found === 0) return
     log(`${found} places carry edits made while another page was open`)
@@ -214,47 +260,59 @@ export class Lookback {
   }
 
   /**
-   * Finds the elements that an edit gave another style, by its class names and by the rules it
-   * changed. When the look before is known, it says what is different, and without a
-   * difference there is nothing to show.
+   * Finds the elements that got another style: by the class names of an edit and the rules it
+   * changed, or by all rules that changed since the visit, which do not say whose work they are.
+   * When the look before is known, it says what is different, and without a difference there is
+   * nothing to show.
    */
   private styledBy() {
     const { registry, rules, witnesses, page, revision } = this.host
     const { visit } = this
     const elements = registry.all().filter((element) => element.getClientRects().length > 0)
     const byClass = classFinder(elements, witnesses.salt, visit)
-    return (edit: Elsewhere, added: Set<string>) => {
-      const selectors = edit.page === page() ? [] : [...edit.selectors]
-      if (edit.kind === "style" && visit?.rules && this.ownAt < visit.at)
-        selectors.push(...rules.selectorsSince(visit.rules))
-      const ruled = selectors.length > 0 ? ruleMatcher(selectors, elements) : () => null
-      const places = new Set([
-        ...byClass(added),
-        ...elements.filter((element) => ruled(element) === element),
-      ])
-      return [...places]
+    const byRule = ruleFinder(elements)
+    const placesOf = (found: Element[]): Place[] =>
+      [...new Set(found)]
         .map((element) => {
           const change = visit && sinceVisit(registry.measure(element, revision()), visit)
           return { element, change }
         })
         .filter(({ change }) => !change || change.actions.length > 0)
         .slice(0, MAX_FOCAL)
+    return {
+      by: (edit: Elsewhere, added: Set<string>) =>
+        placesOf([
+          ...byClass(added),
+          ...(edit.page === page() ? [] : edit.selectors.flatMap(byRule)),
+        ]),
+      sinceVisit: () => {
+        if (!visit?.rules || this.ownAt >= visit.at) return []
+        const changed = rules.selectorsSince(visit.rules).filter((name) => !this.told.has(name))
+        const places = placesOf(changed.flatMap(byRule))
+        if (places.length > 0)
+          for (const name of changed) if (byRule(name).length > 0) this.told.add(name)
+        return places
+      },
     }
+  }
+
+  private forget(edit: Elsewhere) {
+    this.elsewhere = this.elsewhere.filter((other) => other !== edit)
   }
 
   /** What the open page says, and where. */
   private texts(): { element: Element; text: string; token: string }[] {
     const { registry, witnesses } = this.host
     return registry.all().flatMap((element) => {
-      const text = ownText(element)
-      return text === "" || element.getClientRects().length === 0
+      return element.getClientRects().length === 0
         ? []
-        : [{ element, text, token: witnesses.tokenOf(text) }]
+        : textsOf(element).map((text) => ({ element, text, token: witnesses.tokenOf(text) }))
     })
   }
 
   /** An edit that belongs to a page that is not open. Returns how to forget it again. */
   addElsewhere(edit: {
+    seq: number
     owner: Owner | null
     page: string
     kind: Notice["kind"]
@@ -263,19 +321,32 @@ export class Lookback {
     if (!isAgentOwner(edit.owner)) return () => {}
     const added = [...edit.added]
     const { rules } = this.host
-    const selectors =
-      this.ownAt < rules.openedAt ? rules.selectorsSince().slice(0, MAX_SELECTORS) : []
+    this.changedRules ??= rules.selectorsSince().slice(0, MAX_SELECTORS)
+    const selectors = this.ownAt < rules.openedAt ? this.changedRules : []
+    // Hundreds of edits can come at once. The page is read and written for all of them together.
+    this.finishSoon()
     if (added.length + selectors.length === 0 && edit.kind !== "style") return () => {}
-    const here = new Set(this.texts().map(({ token }) => token))
-    const fresh = added.filter((token) => !here.has(token))
-    const { owner, page, kind } = edit
-    const entry: Elsewhere = { owner, page, kind, added, fresh, selectors }
+    this.here ??= new Set(this.texts().map(({ token }) => token))
+    const fresh = added.filter((token) => !this.here!.has(token))
+    const { seq, owner, page, kind } = edit
+    const entry: Elsewhere = { seq, owner, page, kind, added, fresh, selectors }
     this.elsewhere = [...this.elsewhere, entry].slice(-MAX_ELSEWHERE)
-    if (edit.page !== this.host.page()) this.search()
-    this.publish()
+    if (edit.page !== this.host.page()) this.isSearchDue = true
     return () => {
-      this.elsewhere = this.elsewhere.filter((other) => other !== entry)
+      this.forget(entry)
       this.publish()
     }
+  }
+
+  private finishSoon() {
+    if (this.isFinishing) return
+    this.isFinishing = true
+    queueMicrotask(() => {
+      const isDue = this.isSearchDue
+      this.isFinishing = this.isSearchDue = false
+      this.here = this.changedRules = null
+      if (isDue) this.search()
+      this.publish()
+    })
   }
 }

@@ -6,7 +6,7 @@ import { addHooks, isEmptyObject, missingHookKeys, removeHooks } from "../../src
 import { reduceHook } from "../../src/hooks/reduce"
 import { fileAlias } from "../../src/server/alias"
 import { Owners, RUN_TOOL } from "../../src/server/owners"
-import { isAgent, nameOf } from "../../src/shared/agents"
+import { colorOf, isAgent, nameOf } from "../../src/shared/agents"
 import { parseHook, type HookV2 } from "../../src/shared/protocol"
 import { tempFolder } from "./folder"
 
@@ -208,6 +208,23 @@ describe("several agents at once", () => {
     expect(owners.ownerOf(change("b.tsx", 65_000))?.owner).toBe("aider")
     expect(owners.ownerOf(change("c.tsx", 75_000))).toBeUndefined()
   })
+})
+
+test("every agent has a color of its own", () => {
+  const known = [
+    "claude",
+    "codex",
+    "cursor",
+    "gemini",
+    "antigravity",
+    "copilot",
+    "devin",
+    "opencode",
+  ]
+  expect(new Set(known.map(colorOf)).size).toBe(known.length)
+  expect(colorOf("aider")).toBe(colorOf("aider"))
+  expect(known.map(colorOf)).not.toContain(colorOf("aider"))
+  expect(colorOf("constructor")).toMatch(/^#/)
 })
 
 test("names of agents", () => {

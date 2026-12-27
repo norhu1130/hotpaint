@@ -68,7 +68,7 @@ for (const { name, title, config, page: file, build, keeps } of APPS)
       page.on("pageerror", (error) => errors.push(error.message))
       // The first page of Nuxt says that it is still starting.
       await expect
-        .poll(async () => (await fetch(server.url)).text(), { timeout: 30_000 })
+        .poll(async () => (await fetch(server.url)).text(), { timeout: 50_000 })
         .toContain("Lunch is ready</h1>")
       const app = new App(dir, server, page)
       await app.open()

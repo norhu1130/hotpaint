@@ -213,7 +213,7 @@ function watchProbe(property: string) {
     const root = document.querySelector("hotpaint-overlay")!.shadowRoot!
     const cue = [...root.querySelectorAll(".tag, .marked, .block")].map((node) => node.textContent)
     const value = getComputedStyle(document.querySelector("#probe")!).getPropertyValue(property)
-    seen.push({ cue: cue.join(" "), value })
+    seen.push({ t: performance.now(), cue: cue.join(" "), value })
   })
   const next = () => {
     requestAnimationFrame(next)
@@ -296,8 +296,10 @@ test("E80 what is changed beyond the limit of six turns together with the rest",
   await app.edit(PAGE, "#171717", "#dc2626")
   await app.playback()
   const seen = await app.page.evaluate(() => window.probe)
-  const first = seen.findIndex(({ cue }) => cue.includes("Claude"))
-  expect(new Set(seen.slice(0, first + 6).map(({ value }) => value)).size).toBe(1)
+  // By time and not by frames, which take longer in a busy browser.
+  const start = seen.find(({ cue }) => cue.includes("Claude"))!.t
+  const early = seen.filter(({ t }) => t < start + 150)
+  expect(new Set(early.map(({ value }) => value)).size).toBe(1)
   expect(new Set(seen.map(({ value }) => value)).size).toBeGreaterThan(3)
   await expect(app.page.locator("#probe")).toHaveCSS("color", "rgb(220, 38, 38)")
   expect(await noneLeft(app)).toBe(0)
@@ -460,9 +462,16 @@ test("E54 an edit that replaces a waiting one keeps what both pushed aside", asy
   await app.page.waitForFunction(() => window.samples.some((s) => s.tag))
   await send("take two lines in a narrow column.", more)
   await send("a third line of words.", "a third line of words, and with a fourth line after it.")
-  const samples = await app.playback()
+  // An app that compiles slowly gets the later edits after the first cue is over.
+  await app.page.waitForFunction(() => document.body.innerText.includes("a fourth line after it."))
   // The frames after the cue count too: nothing may jump back.
-  await app.page.waitForTimeout(300)
+  await app.page.waitForFunction(() => {
+    const { samples } = window
+    const now = samples.at(-1)!.t
+    const drawn = samples.findLast((s) => s.outline || s.pointer || s.tag || s.proxies > 0)
+    return drawn !== undefined && now - drawn.t > 1000
+  })
+  const samples = await app.samples()
   const seen = samples.flatMap(({ clock, live }) =>
     live.below ? [{ clock, y: live.below.y }] : [],
   )

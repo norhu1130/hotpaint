@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
 import { constants } from "node:os"
 import { basename } from "node:path"
-import { deliver, findApps } from "../hooks/deliver"
+import { type App, deliver, findApps } from "../hooks/deliver"
 import { aliasOf } from "../server/alias"
 import { RUN_TOOL } from "../server/owners"
 import { isAgent } from "../shared/agents"
@@ -30,9 +30,9 @@ export async function runAgent(
     throw new UserError(`"${String(agent)}" cannot be shown as a name. Give a short one with --as.`)
 
   const tell = async (phase: Phase) => {
-    for (const { discovery } of findApps([folder])) {
+    const tellApp = ({ discovery }: App) => {
       const { run, token } = discovery
-      await deliver(discovery, {
+      return deliver(discovery, {
         v: 2,
         run,
         session: aliasOf(token, `run:${process.pid}`),
@@ -43,6 +43,7 @@ export async function runAgent(
         at: Date.now(),
       })
     }
+    await Promise.all(findApps([folder]).map(tellApp))
   }
   await tell("prepare")
   const child = spawn(program, args, {

@@ -153,6 +153,8 @@ export class Player {
   private resumeTransitions = () => {}
   private reduced = matchMedia("(prefers-reduced-motion: reduce)")
   resolve: (uid: string) => Element | undefined = () => undefined
+  /** Told when a cue could not be drawn. */
+  dropped: () => void = () => {}
   /** The earlier value of a text node, where the page was seen to rewrite one. */
   oldText: (node: Text) => string | undefined = () => undefined
 
@@ -396,7 +398,7 @@ export class Player {
   private async perform(item: Item, named: boolean) {
     const controller = new AbortController()
     const endsAt = performance.now() + durationOf(item) * this.speed
-    const stage = this.overlay.stage(named ? item.label : null)
+    const stage = this.overlay.stage(item.label, named && item.label !== null)
     const running: Running = { item, stage, controller, endsAt }
     this.running.push(running)
     stage.cursor.note(noteOf(item.change, recipeOf(item.change)))
@@ -442,7 +444,7 @@ export class Player {
     if (recipe === "page") return playPage(stage, clock, still ? undefined : travel)
 
     const target = this.resolve(change.uid)
-    if (!target || ownText(target) !== normalizeText(change.after.text)) return
+    if (!target || ownText(target) !== normalizeText(change.after.text)) return this.dropped()
     const box = target.getBoundingClientRect()
     const expected = toViewport(change.after.rect)
     const drifted = Math.abs(box.x - expected.x) > 2 || Math.abs(box.y - expected.y) > 2
@@ -457,6 +459,16 @@ export class Player {
       return
     }
     return playRecipe[recipe]({ stage, target, change, clock, travel, oldText: this.oldText })
+  }
+
+  /** Stops everything, and returns the cues of agents that did not come to their end. */
+  interrupt(): { change: TargetChange; label: string }[] {
+    const running = this.running.filter(({ controller }) => !controller.signal.aborted)
+    const cut = [...running.map(({ item }) => item), ...this.pending].flatMap(
+      ({ change, label, brief }) => (label && !brief ? [{ change, label }] : []),
+    )
+    this.cancel()
+    return cut
   }
 
   cancel() {

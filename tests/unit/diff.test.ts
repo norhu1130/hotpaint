@@ -335,3 +335,44 @@ describe("what an edit pushes aside", () => {
     expect(leave?.kind === "leave" && leave.inside.map((item) => item.uid)).toEqual(["a"])
   })
 })
+
+test("a wider text explains only moves that are no longer than what it gained", () => {
+  const button = snap("button", { text: "Start", rect: { x: 0, y: 0, width: 100, height: 40 } })
+  const beside = snap("beside", { text: "Docs", rect: { x: 120, y: 0, width: 80, height: 40 } })
+  const panel = snap("panel", {
+    parentKey: "elsewhere",
+    rect: { x: 300, y: 200, width: 200, height: 100 },
+  })
+  const kinds = diffFrames(
+    frame(button, beside, panel),
+    frame(
+      { ...button, text: "Start now", rect: { ...button.rect, width: 130 } },
+      { ...beside, rect: { ...beside.rect, x: 150 } },
+      { ...panel, rect: { ...panel.rect, x: 610 } },
+    ),
+  ).map((change) => [change.uid, ...change.actions.map(({ kind }) => kind)])
+  expect(kinds).toEqual([
+    ["button", "text"],
+    ["panel", "move"],
+  ])
+})
+
+test("a neighbor that a wider margin pushed aside was not moved by itself", () => {
+  const button = snap("button", {
+    text: "Start",
+    styles: stylesOf({ padding: "0px 16px", margin: "0px 8px 0px 0px" }),
+  })
+  const beside = snap("beside", { text: "Docs", rect: rect(108, 0, 80) })
+  const changes = diffFrames(
+    frame(button, beside),
+    frame(
+      {
+        ...button,
+        rect: rect(0, 0, 116),
+        styles: stylesOf({ padding: "0px 24px", margin: "0px 32px 0px 0px" }),
+      },
+      { ...beside, rect: rect(148, 0, 80) },
+    ),
+  )
+  expect(changes.map(({ uid }) => uid)).toEqual(["button"])
+})

@@ -49,6 +49,7 @@ flowchart TD
 | `src/runtime/{matcher,diff,layout}.ts`                   | Pairs the elements of two measurements, and tells what was edited from what only moved along |
 | `src/runtime/{witnesses,rules,noise}.ts`                 | What the page rewrote, which style rules changed, and what changes by itself                 |
 | `src/runtime/{missed,lookback,steps,visits,tour}.ts`     | Edits that nobody saw, on this page and on others, and their replay                          |
+| `src/runtime/ledger.ts`                                  | How each edit of an agent ended. Those that were not found are counted next to the button    |
 | `src/overlay/{queue,recipes,describe,timing}.ts`         | Which cue plays for a change, when, and with which note                                      |
 | `src/overlay/{travel,facsimile,typing,move,style}.ts`    | The old look, and the way from it to the new one                                             |
 | `src/overlay/{root,cursor,selection,settings}.ts`        | The parts that are drawn, and the two buttons                                                |

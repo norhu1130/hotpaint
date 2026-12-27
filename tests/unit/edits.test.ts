@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
 import { diffFrames } from "../../src/runtime/diff"
-import { choose, Edits } from "../../src/runtime/edits"
+import { authorsOf, choose, Edits } from "../../src/runtime/edits"
 import { fingerprint, type Notice } from "../../src/shared/protocol"
 import { frame, snap } from "./frames"
 
@@ -132,4 +132,23 @@ test("edits wait for their owner and leave when their time is up", () => {
   expect(edits.expire(4000)).toHaveLength(0)
   expect(edits.expire(4600).map((edit) => edit.seq)).toEqual([1])
   expect(edits.open).toHaveLength(0)
+})
+
+test("with several agents at once, one whose edit is seen elsewhere is not named for the rest", () => {
+  const card = snap("card", { rect: { x: 0, y: 200, width: 200, height: 20 } })
+  const moved = { ...card, rect: { ...card.rect, x: 300 } }
+  const both = diffFrames(frame(heading, card), frame({ ...heading, text: "New words" }, moved))
+  const edits = open(
+    notice({ seq: 1, owner: "codex", added: mark("w:right") }),
+    notice({ seq: 2, owner: "claude", added: mark("t:New words") }),
+  )
+  const evidence = new Map([["card", new Set<string>()]])
+  const author = authorsOf(both, edits, SALT, evidence)
+  expect(both.map((change) => [change.uid, author(change)])).toEqual([
+    ["h", "claude"],
+    ["card", "codex"],
+  ])
+  // Alone, an agent is named for all that its edit did.
+  const alone = authorsOf(both, edits.slice(1), SALT, evidence)
+  expect(both.map(alone)).toEqual(["claude", "claude"])
 })

@@ -44,6 +44,15 @@ function later(run: () => void, delay: number): () => void {
   return () => waiters.delete(run)
 }
 
+/**
+ * Starts an animation now and not when the browser gets to it. Safari let the outline of a cue
+ * begin some frames after the element that it goes with.
+ */
+export function startNow(animation: Animation) {
+  const now = document.timeline.currentTime
+  if (now !== null) animation.startTime = now
+}
+
 /** Timing for one cue. Every wait rejects on abort so that cleanup runs at once. */
 export class Clock {
   constructor(
@@ -77,6 +86,7 @@ export class Clock {
       easing,
       fill: "forwards",
     })
+    startNow(animation)
     const abort = () => animation.cancel()
     this.signal.addEventListener("abort", abort, { once: true })
     try {

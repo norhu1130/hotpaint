@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from "node:fs"
+import { copyFileSync, mkdirSync, rmSync } from "node:fs"
 import {
   CLEAN,
   copyApp,
@@ -15,7 +15,10 @@ import {
 export default function setup() {
   rmSync(WORK, { recursive: true, force: true })
   mkdirSync(WORK, { recursive: true })
-  mustRun(REPO, "npm", ["pack", "--pack-destination", WORK])
+  // Runs at the same time share one, or each would build into the same folder.
+  const { HOTPAINT_TARBALL } = process.env
+  if (HOTPAINT_TARBALL) copyFileSync(HOTPAINT_TARBALL, TARBALL)
+  else mustRun(REPO, "npm", ["pack", "--pack-destination", WORK])
   copyApp(PLAYGROUND, CLEAN)
   // Different npm versions write different lockfiles. That drift is not ours to measure.
   mustRun(CLEAN, "npm", ["install", ...(NEXT ? [`next@${NEXT}`] : [])])

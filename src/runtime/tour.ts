@@ -33,6 +33,8 @@ export class Tour {
       for (let first = true; on(); first = false) {
         await this.steps.idle()
         if (on() && !first) await wait(PAUSE)
+        // A live edit can have begun to play in the pause.
+        await this.steps.idle()
         while (on() && this.steps.busy()) {
           await wait(POLL)
           await this.steps.idle()

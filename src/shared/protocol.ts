@@ -20,6 +20,8 @@ export type HookV2 = {
   at: number
   /** How long the tool ran, when the agent reports it. */
   spanMs?: number
+  /** The tool is one of a subagent. With `idle`: subagents go on after this turn. */
+  sub?: true
 }
 
 /** The agent that made a change, or `user` for the developer. */
@@ -68,6 +70,7 @@ const HOOK_FIELDS = new Set([
   "file",
   "at",
   "spanMs",
+  "sub",
 ])
 
 const isKey = (value: unknown): value is string => typeof value === "string" && KEY.test(value)
@@ -82,12 +85,13 @@ const isCount = (value: unknown): value is number =>
 export function parseHook(value: unknown): HookV2 | null {
   if (!isRecord(value)) return null
   if (Object.keys(value).some((key) => !HOOK_FIELDS.has(key))) return null
-  const { v, run, session, op, phase, agent, tool, file, at, spanMs } = value
+  const { v, run, session, op, phase, agent, tool, file, at, spanMs, sub } = value
   if (v !== 2 || !isAgent(agent) || !PHASES.has(phase)) return null
   if (!isKey(run) || !isKey(session) || !isKey(op)) return null
   if (typeof tool !== "string" || !/^[\w.:-]{1,64}$/.test(tool)) return null
   if (typeof at !== "number" || !Number.isFinite(at) || at < 0) return null
   if (file !== undefined && !isKey(file)) return null
+  if (sub !== undefined && sub !== true) return null
   if (spanMs !== undefined && (!isCount(spanMs) || spanMs > MAX_SPAN)) return null
   return value as HookV2
 }

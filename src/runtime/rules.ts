@@ -43,6 +43,16 @@ function changedSelectors(before: Map<string, string>, after: Map<string, string
   return changed.filter((selector) => selector.trim() !== "")
 }
 
+const mostOf = (elements: Element[]) => Math.max(6, elements.length * 0.4)
+
+function applies(element: Element, selector: string): boolean {
+  try {
+    return element.matches(selector)
+  } catch {
+    return false
+  }
+}
+
 /**
  * Finds the element a changed rule applies to: the element itself or the closest one around
  * it, whose color or font it inherits. A selector that applies to most of the page, such as
@@ -52,16 +62,9 @@ export function ruleMatcher(
   selectors: string[],
   elements: Element[],
 ): (element: Element) => Element | null {
-  const matches = (element: Element, selector: string) => {
-    try {
-      return element.matches(selector)
-    } catch {
-      return false
-    }
-  }
-  const limit = Math.max(6, elements.length * 0.4)
+  const limit = mostOf(elements)
   const specific = selectors.filter(
-    (selector) => elements.filter((element) => matches(element, selector)).length <= limit,
+    (selector) => elements.filter((element) => applies(element, selector)).length <= limit,
   )
   return (element) => {
     for (
@@ -70,9 +73,24 @@ export function ruleMatcher(
       node = node.parentElement
     ) {
       const candidate = node
-      if (specific.some((selector) => matches(candidate, selector))) return candidate
+      if (specific.some((selector) => applies(candidate, selector))) return candidate
     }
     return null
+  }
+}
+
+/** The elements that a selector applies to, unless that is most of the page. */
+export function ruleFinder(elements: Element[]): (selector: string) => Element[] {
+  const limit = mostOf(elements)
+  const known = new Map<string, Element[]>()
+  return (selector) => {
+    let found = known.get(selector)
+    if (!found) {
+      found = elements.filter((element) => applies(element, selector))
+      if (found.length > limit) found = []
+      known.set(selector, found)
+    }
+    return found
   }
 }
 

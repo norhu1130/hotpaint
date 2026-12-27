@@ -68,7 +68,10 @@ declare global {
     samples: Sample[]
     /** What single tests leave on the page to come back to. */
     putForward: (ms: number) => void
-    probe: { cue: string; value: string }[]
+    breakOff: (broken: boolean, hurry?: boolean) => void
+    turnTab: (hidden: boolean) => void
+    next?: { router: { push: (path: string) => void } }
+    probe: { t: number; cue: string; value: string }[]
     seen: { clock: number; box: number; words: number }[]
     old: Element
     same?: boolean
@@ -418,6 +421,36 @@ export const center = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.
  * then gets the change later or never. Turbopack, the default of Next.js 16, waits by itself.
  */
 export const rebuilt = () => new Promise((resolve) => setTimeout(resolve, NEXT ? 1500 : 0))
+
+/** Lets a test cut the page off from the bridge with `breakOff`. With `hurry` it gives up sooner. */
+export const breakable = (app: Pick<App, "page">) =>
+  app.page.addInitScript(() => {
+    const open = window.WebSocket
+    const later = window.setTimeout.bind(window)
+    // The next document is cut off as well.
+    const CUT = "test:cut"
+    const state = {
+      broken: sessionStorage.getItem(CUT) !== null,
+      hurry: sessionStorage.getItem(CUT) === "hurry",
+      sockets: [] as WebSocket[],
+    }
+    window.WebSocket = class extends open {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        const own = String(url).includes("?run=")
+        super(own && state.broken ? "ws://127.0.0.1:9/" : url, protocols)
+        if (own) state.sockets.push(this)
+      }
+    }
+    window.setTimeout = ((run: () => void, ms = 0) =>
+      later(run, state.hurry ? Math.min(ms, 100) : ms)) as typeof window.setTimeout
+    window.breakOff = (broken, hurry = false) => {
+      state.broken = broken
+      state.hurry = hurry
+      if (broken) sessionStorage.setItem(CUT, hurry ? "hurry" : "yes")
+      else sessionStorage.removeItem(CUT)
+      if (broken) for (const socket of state.sockets) socket.close()
+    }
+  })
 
 export const test = base.extend<{ app: App }, { consumer: { dir: string; server: Server } }>({
   consumer: [

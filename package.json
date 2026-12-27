@@ -63,7 +63,9 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "test:quick": "vitest run && playwright test scenarios.spec live.spec paint.spec --project=chromium",
+    "test:quick": "vitest run && playwright test scenarios.spec live.spec paint.spec missed.spec random.spec --project=chromium",
+    "test:commit": "node scripts/test-commit.mjs",
+    "test:all": "node scripts/test-all.mjs",
     "test:chrome": "node scripts/chrome.mjs",
     "demo": "node scripts/demo.mjs",
     "prepack": "npm run build"
