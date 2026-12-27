@@ -21,7 +21,7 @@ The browser tests pack the real tarball, install it into disposable copies of `p
 
 `node scripts/record-demo.mjs` records `evidence/demo-saas.gif`. It edits the landing page of an invented company, `playground/saas`, in a temporary copy of the playground, with the same kind of hook events as `npm run demo`. It needs ffmpeg. The picture in the README comes from a recording of a real Claude Code session instead.
 
-The other folders in `playground` are the apps of `tests/e2e/vite.spec.ts` and `tests/e2e/frameworks.spec.ts`. `HOTPAINT_VITE=6` and `HOTPAINT_NEXT=15.3` test with another version. `tests/e2e/random.spec.ts` mixes edits with hidden tabs, reloads, lost connections, clicks and scrolls in an order made from a number, and fails when an edit ends without a word. `HOTPAINT_SEEDS=100-200` tries other numbers. Give runs at the same time a `TMPDIR` and an `--output` of their own.
+The other folders in `playground` are the apps of `tests/e2e/vite.spec.ts` and `tests/e2e/frameworks.spec.ts`. `HOTPAINT_VITE=6` and `HOTPAINT_NEXT=15.3` test with another version. `tests/e2e/random.spec.ts` mixes edits with hidden tabs, reloads, lost connections, clicks and scrolls in an order made from a number, and fails when an edit ends without a word. `HOTPAINT_SEEDS=100-200` tries other numbers. Give runs at the same time a `TMPDIR` and an `--output` of their own. The apps of a run take gigabytes in the temporary folder and are removed when it ends; `KEEP=1` leaves them there.
 
 `.github/workflows/ci.yml` runs these checks on Linux for every pull request. Started by hand, or by a tag, it runs them on macOS as well. A tag such as `v1.0.0` publishes that version to npm after they pass, with `publish.yml` as the trusted publisher.
 

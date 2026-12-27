@@ -1,4 +1,5 @@
 import { copyFileSync, mkdirSync, rmSync } from "node:fs"
+import { setTimeout } from "node:timers/promises"
 import {
   CLEAN,
   copyApp,
@@ -11,7 +12,10 @@ import {
   WORK,
 } from "./consumer"
 
-/** Pack the real package and install it the way a user would: npx, init, no prior install. */
+/**
+ * Pack the real package and install it the way a user would: npx, init, no prior install.
+ * The apps of a run take gigabytes, so they go when it ends. `KEEP=1` leaves them for a look.
+ */
 export default function setup() {
   rmSync(WORK, { recursive: true, force: true })
   mkdirSync(WORK, { recursive: true })
@@ -38,4 +42,17 @@ export default function setup() {
     "all",
   ])
   console.log(`init in a clean consumer: ${Math.round(performance.now() - started)} ms`)
+  return async () => {
+    if (process.env.KEEP) return console.log(`The apps are kept in ${WORK}`)
+    // Next.js can end before the process that writes its cache does.
+    for (let attempt = 1; attempt <= 40; attempt++) {
+      try {
+        return rmSync(WORK, { recursive: true, force: true })
+      } catch {
+        await setTimeout(500)
+      }
+    }
+    // What the tests found out stays true.
+    console.warn(`Could not remove ${WORK}`)
+  }
 }

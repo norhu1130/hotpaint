@@ -46,6 +46,8 @@ const root = resolve(import.meta.dirname, "..")
 const results = join(root, "evidence/test-all")
 // Short, as the path of a socket on macOS has at most 104 characters. Nuxt opens one in there.
 const temporary = mkdtempSync(join(tmpdir(), "hp-"))
+// Also when packing fails or a run is stopped.
+process.once("exit", () => rmSync(temporary, { recursive: true, force: true }))
 const began = performance.now()
 const since = (/** @type {number} */ start) =>
   `${((performance.now() - start) / 60_000).toFixed(1)} min`
@@ -68,7 +70,6 @@ let failed = false
 function next() {
   while (waiting.length > 0 && waiting[0].workers <= free) start(waiting.shift())
   if (running.size > 0) return
-  rmSync(temporary, { recursive: true, force: true })
   console.log(`${failed ? "Failed" : "All passed"} in ${since(began)}. Logs: ${results}`)
   process.exitCode = failed ? 1 : 0
 }

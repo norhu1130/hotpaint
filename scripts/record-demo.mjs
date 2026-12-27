@@ -61,7 +61,7 @@ writeFileSync(
   config.replace("= {\n", "= {\n  devIndicators: false,\n"),
 )
 connect(app, tarball)
-const { dev, url } = await startDev(app)
+const { dev, url, closed } = await startDev(app)
 
 async function edit(changes) {
   const path = join(app, FILE)
@@ -123,4 +123,6 @@ try {
 } finally {
   await browser?.close()
   dev.kill("SIGINT")
+  await closed
+  if (!process.env.KEEP) rmSync(work, { recursive: true, force: true })
 }
