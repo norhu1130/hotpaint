@@ -12,7 +12,7 @@ mkdirSync(join(root, "app"))
 writeFileSync(join(root, "app/Hero.tsx"), "")
 const context = { root, run: "run", token: "token", now: 1 }
 type Payload = { tool_input: Record<string, unknown> } & Record<string, unknown>
-const fixtures = (JSON.parse(readFileSync("fixtures/events.json", "utf8")) as Payload[]).map(
+const fixtures = (JSON.parse(readFileSync("tests/unit/events.json", "utf8")) as Payload[]).map(
   (event) => ({
     ...event,
     tool_input: { ...event.tool_input, file_path: join(root, "app/Hero.tsx") },

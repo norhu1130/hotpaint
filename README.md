@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/cursor.svg" alt="" width="56" />
+  <img src=".github/assets/cursor.svg" alt="" width="56" />
 </p>
 
 <h1 align="center">Hotpaint</h1>
@@ -15,12 +15,12 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#what-you-see">What you see</a> ·
   <a href="#agents">Agents</a> ·
-  <a href="docs/PRIVACY.md">Privacy</a> ·
-  <a href="docs/TROUBLESHOOTING.md">Troubleshooting</a>
+  <a href="https://hotpaint.dev/docs/reference/privacy">Privacy</a> ·
+  <a href="https://hotpaint.dev/docs/reference/troubleshooting">Troubleshooting</a>
 </p>
 
 <p align="center">
-  <img src="docs/assets/session.gif" alt="After the words Now you can watch, a cursor labeled Claude works on the landing page of a made-up product: it rewrites the heading, changes the button, drags a panel aside, colors a bar and adds a suggestion" width="100%" />
+  <img src=".github/assets/session.gif" alt="After the words Now you can watch, a cursor labeled Claude works on the landing page of a made-up product: it rewrites the heading, changes the button, drags a panel aside, colors a bar and adds a suggestion" width="100%" />
 </p>
 
 <p align="center">
@@ -48,11 +48,11 @@ Or let your agent set it up. Paste this line into it:
 Read https://hotpaint.dev/setup.md and set up Hotpaint in this project.
 ```
 
-It looks at the project, asks what it cannot know, shows what will change, and waits for your yes. [What the agent reads](docs/SETUP.md)
+It looks at the project, asks what it cannot know, shows what will change, and waits for your yes. [What the agent reads](https://hotpaint.dev/setup.md)
 
 Works with **Next.js**, **Nuxt**, **SvelteKit**, **React Router**, and **React, Vue, Svelte, Solid and Preact** with Vite.
 
-`init` shows every change before it makes one. `npm exec -- hotpaint remove` takes them out again. [What `init` does](docs/INSTALL.md)
+`init` shows every change before it makes one. `npm exec -- hotpaint remove` takes them out again. [What `init` does](https://hotpaint.dev/docs/reference/installation)
 
 ## What you see
 
@@ -72,7 +72,7 @@ The cursor replays changes that your agent has already made. It does not show wh
 npx hotpaint review main --pages /,/pricing
 ```
 
-This runs your app as it was on `main` next to how it is now, compares the pages, and writes a report: an animation that turns the old version into the new one, a numbered list of the changes, and both pictures. It works with two running addresses as well, whatever they are built with. [How to review](docs/REVIEW.md), also [in every pull request](docs/REVIEW.md#in-a-pull-request)
+This runs your app as it was on `main` next to how it is now, compares the pages, and writes a report: an animation that turns the old version into the new one, a numbered list of the changes, and both pictures. It works with two running addresses as well, whatever they are built with. [How to review](https://hotpaint.dev/docs/guides/review), also [in every pull request](https://hotpaint.dev/docs/guides/pull-requests)
 
 ## Agents
 
@@ -83,11 +83,11 @@ This runs your app as it was on `main` next to how it is now, compares the pages
 | Cursor, Devin, Windsurf                                   | Documented hook formats only   |
 | Aider and other command line agents                       | Start them with `hotpaint run` |
 
-`init` finds the agents on your computer. Some, like Codex, ask you to trust the hooks first. [Agent setup](docs/AGENT_SETUP.md)
+`init` finds the agents on your computer. Some, like Codex, ask you to trust the hooks first. [Agent setup](https://hotpaint.dev/docs/guides/agents)
 
 ## Private by design
 
-Everything stays on your machine. There is no telemetry, and production builds contain no Hotpaint code. [What Hotpaint reads and keeps](docs/PRIVACY.md)
+Everything stays on your machine. There is no telemetry, and production builds contain no Hotpaint code. [What Hotpaint reads and keeps](https://hotpaint.dev/docs/reference/privacy)
 
 ## Good to know
 
@@ -96,13 +96,13 @@ Everything stays on your machine. There is no telemetry, and production builds c
 - It stays off in browsers that a program controls, so an agent that checks its work on a screenshot sees the finished page.
 - It animates what is in view. When it cannot tell what changed, you get a plain outline or nothing.
 
-[All known limits](docs/LIMITS.md)
+[All known limits](https://hotpaint.dev/docs/reference/limits)
 
 ## Something not working?
 
-Run `npx hotpaint doctor` with the dev server running, or see [Troubleshooting](docs/TROUBLESHOOTING.md).
+Run `npx hotpaint doctor` with the dev server running, or see [Troubleshooting](https://hotpaint.dev/docs/reference/troubleshooting).
 
-To work on Hotpaint itself, start with [Development](docs/DEVELOPMENT.md).
+To work on Hotpaint itself, see [Contributing](CONTRIBUTING.md).
 
 ## License
 

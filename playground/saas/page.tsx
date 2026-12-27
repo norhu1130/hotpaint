@@ -1,4 +1,4 @@
-/** The landing page of a company that does not exist, for `node scripts/record-readme.mjs saas`. */
+/** The landing page of a company that does not exist, for `node scripts/record-demo.mjs`. */
 import styles from "./page.module.css"
 
 const TOTAL = 620

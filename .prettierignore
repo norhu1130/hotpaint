@@ -3,6 +3,6 @@ dist
 evidence
 .next
 package-lock.json
-fixtures
+contributing/COVERAGE.md
 next-env.d.ts
 *.svelte

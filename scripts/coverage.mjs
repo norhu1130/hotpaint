@@ -1,5 +1,5 @@
 // Lists every HTML element and CSS longhand that Chromium knows and checks each against the
-// real snapshot and diff code. Writes docs/COVERAGE.md. Run: node scripts/coverage.mjs
+// real snapshot and diff code. Writes contributing/COVERAGE.md. Run: node scripts/coverage.mjs
 import { build } from "esbuild"
 import { chromium } from "@playwright/test"
 import { writeFile } from "node:fs/promises"
@@ -72,7 +72,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><style>body{margin:0;font:16p
   <p>After the box</p>
 </main>`
 
-// Planned cue for every element and property. See docs/ANIMATION_PLAN.md. First match wins.
+// Planned cue for every element and property. First match wins.
 const ROLES = {
   text: `h1 h2 h3 h4 h5 h6 p a button span li label td th strong em small code blockquote figcaption
     dt dd b i u s mark q cite abbr dfn kbd samp var sub sup time data ins del pre summary legend
@@ -374,7 +374,7 @@ const lines = [
   "",
   "## Recipes",
   "",
-  "Which cue each element and property is meant to get, from [the animation plan](ANIMATION_PLAN.md). The script fails when an element or property has no entry here. The measured groups above say what is noticed today.",
+  "Which cue each element and property is meant to get. The script fails when an element or property has no entry here. The measured groups above say what is noticed today.",
   "",
   "### Elements by role",
   "",
@@ -395,7 +395,7 @@ const lines = [
   ),
   "",
 ]
-await writeFile(`${root}/docs/COVERAGE.md`, lines.join("\n"))
+await writeFile(`${root}/contributing/COVERAGE.md`, lines.join("\n"))
 console.log(
   `elements ${elements.length}: ` +
     ["always", "media", "text", "box", "page", "excluded", "never"]

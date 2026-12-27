@@ -3,3 +3,6 @@ contact_links:
   - name: Documentation
     url: https://hotpaint.dev/docs
     about: Setup, supported frameworks and agents, known limits, and help when an edit is not shown.
+  - name: Security problem
+    url: https://github.com/norhu1130/hotpaint/security/advisories/new
+    about: Report it here in private, not in a public issue.

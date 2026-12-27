@@ -1,6 +1,0 @@
-[
-  {"session_id":"sample","tool_use_id":"op-01","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"app/Hero.tsx","old_string":"Build faster","new_string":"Build something amazing"}},
-  {"session_id":"sample","tool_use_id":"op-01","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"app/Hero.tsx","old_string":"Build faster","new_string":"Build something amazing"}},
-  {"session_id":"sample","tool_use_id":"op-02","hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"app/Hero.tsx","content":"synthetic only"}},
-  {"session_id":"sample","tool_use_id":"op-02","hook_event_name":"PostToolUseFailure","tool_name":"Write","tool_input":{"file_path":"app/Hero.tsx"},"error":"Synthetic cancellation"}
-]
