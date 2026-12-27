@@ -54,7 +54,8 @@ const next: Framework = {
     const [major = 0, minor = 0] = version.split(".").map(Number)
     if (major !== 16 && !(major === 15 && minor >= 3))
       return `Found Next.js ${version}; versions 15.3 to 16 are supported.`
-    if (routerFolder(root) === undefined) return "Found no app or pages folder here or in src."
+    if (routerFolder(root) === undefined)
+      return "Could not find an app or pages folder here or in src."
     return null
   },
   wire(root, pkg) {
@@ -120,7 +121,8 @@ function byConfig(config: {
     wire(root) {
       const files = config.find(root)
       const file = files[0]
-      if (file === undefined) return { problem: `Found no ${config.name} file that is a module.` }
+      if (file === undefined)
+        return { problem: `Could not find a ${config.name} file that is a module.` }
       if (files.length > 1) return { problem: `Found more than one config: ${files.join(", ")}.` }
       const before = textOf(root, file)
       if (config.isReady(before)) return { script: null, edits: [], client: null }
@@ -196,7 +198,7 @@ export function appOf(
     return {
       problem: declares(pkg, name)
         ? `${framework.title} is not installed here. Run \`${installCommand}\` first.`
-        : "Found neither Next.js, Nuxt nor Vite here. Run this in the folder of your app, with its packages installed.",
+        : "Could not find Next.js, Nuxt or Vite here. Run this in the folder of your app, with its packages installed.",
       framework,
       absent: true,
     }

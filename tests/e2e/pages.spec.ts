@@ -75,7 +75,7 @@ for (const { name, flags } of BUNDLERS)
       rmSync(dir, { recursive: true, force: true })
     })
 
-    test("P1 text is typed at its place and the state stays", async ({ page }) => {
+    test("text is typed at its place and the state stays", async ({ page }) => {
       const app = new App(dir, server, page)
       await app.open()
       await page.getByRole("button", { name: "Order" }).click()
@@ -89,7 +89,7 @@ for (const { name, flags } of BUNDLERS)
       app.restore()
     })
 
-    test("P2 a CSS module moves the element with the cue", async ({ page }) => {
+    test("a CSS module moves the element with the cue", async ({ page }) => {
       const app = new App(dir, server, page)
       await app.open()
       await app.edit("styles/card.module.css", "width: 240px", "width: 420px")
@@ -101,7 +101,7 @@ for (const { name, flags } of BUNDLERS)
       app.restore()
     })
 
-    test("P3 data of the server is shown after a change of page", async ({ page }) => {
+    test("data of the server is shown after a change of page", async ({ page }) => {
       const app = new App(dir, server, page)
       await app.open()
       await page.getByRole("link", { name: "Menu" }).click()

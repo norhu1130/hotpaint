@@ -62,7 +62,7 @@ const CASES: Case[] = [
 ]
 
 for (const { name, source, command, lock, workspace, files } of CASES)
-  test(`G2 setup, hook, doctor and removal with ${name}`, async ({ page }, info) => {
+  test(`setup, hook, doctor and removal with ${name}`, async ({ page }, info) => {
     const top = join(WORK, `packages ${info.testId.slice(-8)}`)
     const dir = workspace ? join(top, "apps/web") : top
     rmSync(top, { recursive: true, force: true })

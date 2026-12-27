@@ -9,7 +9,7 @@ async function write(app: App, file: string, from: string, to: string) {
   return app.playback()
 }
 
-test("E24 a border color travels on the copy and the tag says what changed", async ({ app }) => {
+test("a border color travels on the copy and the tag says what changed", async ({ app }) => {
   await app.open("/recipes")
   const samples = await write(app, PAGE, "2px solid #171717", "2px solid #dc2626")
   expect(count(samples, named)).toBe(1)
@@ -23,7 +23,7 @@ test("E24 a border color travels on the copy and the tag says what changed", asy
   )
 })
 
-test("E25 a gradient cannot be rebuilt, so a line sweeps the box", async ({ app }) => {
+test("a gradient cannot be rebuilt, so a line sweeps the box", async ({ app }) => {
   await app.open("/recipes")
   const box = (await app.page.locator("#card").boundingBox())!
   const samples = await write(
@@ -42,7 +42,7 @@ test("E25 a gradient cannot be rebuilt, so a line sweeps the box", async ({ app 
   expect(samples.some((s) => s.note === "background-image")).toBe(true)
 })
 
-test("E26 an italic line is selected and crossfades from its old look", async ({ app }) => {
+test("an italic line is selected and crossfades from its old look", async ({ app }) => {
   await app.open("/recipes")
   const samples = await write(
     app,
@@ -57,7 +57,7 @@ test("E26 an italic line is selected and crossfades from its old look", async ({
   await expect(app.page.getByText("Plain words")).toHaveCSS("font-style", "italic")
 })
 
-test("E27 more padding is drawn as bands that grow", async ({ app }) => {
+test("more padding is drawn as bands that grow", async ({ app }) => {
   await app.open("/recipes")
   const samples = await write(
     app,
@@ -81,7 +81,7 @@ test("E27 more padding is drawn as bands that grow", async ({ app }) => {
   expect(await app.page.evaluate(() => document.getAnimations().length)).toBe(0)
 })
 
-test("E28 a rotation turns the outline", async ({ app }) => {
+test("a rotation turns the outline", async ({ app }) => {
   await app.open("/recipes")
   const samples = await write(
     app,
@@ -104,7 +104,7 @@ test("E28 a rotation turns the outline", async ({ app }) => {
   expect(await app.page.evaluate(() => document.getAnimations().length)).toBe(0)
 })
 
-test("E29 five items in a new layout get one pointer and five outlines", async ({ app }) => {
+test("five items in a new layout get one pointer and five outlines", async ({ app }) => {
   await app.open("/recipes")
   const samples = await write(
     app,
@@ -125,7 +125,7 @@ test("E29 five items in a new layout get one pointer and five outlines", async (
   expect(await app.page.evaluate(() => document.getAnimations().length)).toBe(0)
 })
 
-test("E30 a new paragraph appears with an outline around it", async ({ app }) => {
+test("a new paragraph appears with an outline around it", async ({ app }) => {
   await app.open("/recipes")
   const samples = await write(app, PAGE, "{/* slot */}", "<p>Brand new line</p>")
   expect(count(samples, named)).toBe(1)
@@ -135,7 +135,7 @@ test("E30 a new paragraph appears with an outline around it", async ({ app }) =>
   expect(samples.some((s) => s.note === "added")).toBe(true)
 })
 
-test("E31 a removed paragraph leaves a dashed outline and no pointer", async ({ app }) => {
+test("a removed paragraph leaves a dashed outline and no pointer", async ({ app }) => {
   await app.open("/recipes")
   const box = (await app.page.locator("p", { has: app.page.locator("mark") }).boundingBox())!
   await app.rewrite(PAGE, [/<p>\s*<mark>Marked words<\/mark>\s*<\/p>/.exec(app.read(PAGE))![0], ""])
@@ -148,7 +148,7 @@ test("E31 a removed paragraph leaves a dashed outline and no pointer", async ({ 
   expect(samples.some((s) => s.note === "removed")).toBe(true)
 })
 
-test("E32 a new page background gets a frame and never a fill", async ({ app }) => {
+test("a new page background gets a frame and never a fill", async ({ app }) => {
   await app.open("/recipes")
   const samples = await write(
     app,
@@ -173,7 +173,7 @@ test("E32 a new page background gets a frame and never a fill", async ({ app }) 
   expect(colors.at(-1)).toBe("rgb(254, 243, 199)")
 })
 
-test("E33 text in a mark element is typed like any other text", async ({ app }) => {
+test("text in a mark element is typed like any other text", async ({ app }) => {
   await app.open("/recipes")
   await app.edit(PAGE, "Marked words", "Marked phrase")
   const samples = await app.playback()
@@ -182,7 +182,7 @@ test("E33 text in a mark element is typed like any other text", async ({ app }) 
   await expect(app.page.locator("mark")).toHaveText("Marked phrase")
 })
 
-test("E34 a change inside an svg sweeps the whole drawing", async ({ app }) => {
+test("a change inside an svg sweeps the whole drawing", async ({ app }) => {
   await app.open("/recipes")
   const box = (await app.page.locator("#icon").boundingBox())!
   const samples = await write(app, PAGE, 'r="10"', 'r="18"')
@@ -192,7 +192,7 @@ test("E34 a change inside an svg sweeps the whole drawing", async ({ app }) => {
   expect(Math.abs(scan.height - box.height)).toBeLessThan(1)
 })
 
-test("E35 what a page keeps changing by itself is never Claude's", async ({ app }) => {
+test("what a page keeps changing by itself is never Claude's", async ({ app }) => {
   await app.open("/restless")
   // Long enough for every kind of change to show its rhythm.
   await app.page.waitForTimeout(4000)
@@ -207,7 +207,7 @@ test("E35 what a page keeps changing by itself is never Claude's", async ({ app 
   expect(count(samples, (s) => s.tag || s.pointer || s.outline)).toBe(0)
 })
 
-test("E38 an element pushed around by earlier edits is still shown when it is edited", async ({
+test("an element pushed around by earlier edits is still shown when it is edited", async ({
   app,
 }) => {
   await app.open("/recipes")
@@ -243,7 +243,7 @@ test("E38 an element pushed around by earlier edits is still shown when it is ed
   expect(samples.some((s) => s.scan)).toBe(true)
 })
 
-test("E72 a button that moves and changes its colors takes its old text color along", async ({
+test("a button that moves and changes its colors takes its old text color along", async ({
   app,
 }) => {
   await app.open("/")

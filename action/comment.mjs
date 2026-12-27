@@ -222,7 +222,7 @@ function reasonOf(error) {
   const reason = error instanceof Error ? error.message : String(error)
   const status = statusOf(error)
   if (status !== 403 && status !== 404) return reason
-  return `${reason} The token may not do this. That is always so for a fork, and otherwise a matter of \`permissions\` in the workflow.`
+  return `${reason} The token is not allowed to do this. That is always the case for a pull request from a fork. Otherwise, check \`permissions\` in the workflow.`
 }
 
 /** The address of the pictures. Empty when the comment has to do without them. @param {Review} review */

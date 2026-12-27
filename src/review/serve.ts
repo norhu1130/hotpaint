@@ -60,7 +60,7 @@ function commandFor(root: string, start: string | undefined, port: number): Comm
   const starter = STARTERS.find(({ name }) => declared[name] !== undefined)
   if (!starter)
     throw new UserError(
-      "Cannot tell how this app is started. Say it with --start, as in --start 'npm run dev -- --port $PORT'.",
+      "Cannot tell how to start this app. Set the command with --start, as in --start 'npm run dev -- --port $PORT'.",
     )
   const found = findPackage(root, starter.name, starter.command)
   if (!found) throw new UserError("The packages of this app are not installed.")

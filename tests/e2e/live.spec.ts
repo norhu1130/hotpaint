@@ -21,7 +21,7 @@ async function write(app: App, ...replacements: [string, string][]) {
 
 const noneLeft = (app: App) => app.page.evaluate(() => document.getAnimations().length)
 
-test("E39 a card with elements inside is carried itself, without a copy", async ({ app }) => {
+test("a card with elements inside is carried itself, without a copy", async ({ app }) => {
   await app.open("/live")
   const samples = await write(app, ['"flex-start"', '"flex-end"'])
   expect(count(samples, named)).toBe(1)
@@ -41,7 +41,7 @@ test("E39 a card with elements inside is carried itself, without a copy", async 
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E40 a new width is taken by the element as its outline is pulled", async ({ app }) => {
+test("a new width is taken by the element as its outline is pulled", async ({ app }) => {
   await app.open("/live")
   const samples = await write(app, ["width: 200, height: 40", "width: 320, height: 40"])
   expect(count(samples, named)).toBe(1)
@@ -53,7 +53,7 @@ test("E40 a new width is taken by the element as its outline is pulled", async (
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E41 the color of a box with elements inside changes on the box itself", async ({ app }) => {
+test("the color of a box with elements inside changes on the box itself", async ({ app }) => {
   await app.open("/live")
   const samples = await write(app, [
     'background: "#eeeeee", padding: 12',
@@ -71,7 +71,7 @@ test("E41 the color of a box with elements inside changes on the box itself", as
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E42 text of several lines fades from the old words, and what is below makes room", async ({
+test("text of several lines fades from the old words, and what is below makes room", async ({
   app,
 }) => {
   await app.open("/live")
@@ -91,7 +91,7 @@ test("E42 text of several lines fades from the old words, and what is below make
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E43 a new element comes into view while the rest makes room", async ({ app }) => {
+test("a new element comes into view while the rest makes room", async ({ app }) => {
   await app.open("/live")
   const samples = await write(app, ["{/* slot */}", '<p key="fresh" id="fresh">Brand new line</p>'])
   expect(count(samples, named)).toBe(1)
@@ -110,7 +110,7 @@ test("E43 a new element comes into view while the rest makes room", async ({ app
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E44 a removed element fades where it was while the rest closes the gap", async ({ app }) => {
+test("a removed element fades where it was while the rest closes the gap", async ({ app }) => {
   await app.open("/live")
   const samples = await write(app, [
     /<p key="gone" id="gone">\s*A line that will go\s*<\/p>/.exec(app.read(PAGE))![0],
@@ -126,7 +126,7 @@ test("E44 a removed element fades where it was while the rest closes the gap", a
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E45 a wider gap starts between the items where they stood", async ({ app }) => {
+test("a wider gap starts between the items where they stood", async ({ app }) => {
   await app.open("/live")
   const first = (await app.page.locator("#gapped li").first().boundingBox())!
   const samples = await write(app, ["gap: 8,", "gap: 32,"])
@@ -144,7 +144,7 @@ test("E45 a wider gap starts between the items where they stood", async ({ app }
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E46 a box that gets more content grows while the content makes room", async ({ app }) => {
+test("a box that gets more content grows while the content makes room", async ({ app }) => {
   await app.open("/live")
   const samples = await write(app, ["{/* panel slot */}", '<p key="new">New in the panel</p>'])
   expect(count(samples, named)).toBe(1)
@@ -159,7 +159,7 @@ test("E46 a box that gets more content grows while the content makes room", asyn
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E47 words around a bold part fade from what they were", async ({ app }) => {
+test("words around a bold part fade from what they were", async ({ app }) => {
   await app.open("/live")
   await app.edit(PAGE, "plain end.", "plain end with quite a few more words than it had.")
   const samples = await app.playback()
@@ -173,7 +173,7 @@ test("E47 words around a bold part fade from what they were", async ({ app }) =>
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E48 a click while an element is on its way ends the cue at once", async ({ app }) => {
+test("a click while an element is on its way ends the cue at once", async ({ app }) => {
   await app.open("/live")
   await app.rewrite(PAGE, ['"flex-start"', '"flex-end"'])
   // Half way: the card is neither where it was nor where it belongs.
@@ -259,7 +259,7 @@ for (const [name, probe, from, to, property, cue] of [
     "Save",
   ],
 ] as const)
-  test(`E78 ${name} that waits for its turn does not show early`, async ({ app }) => {
+  test(`${name} that waits for its turn does not show early`, async ({ app }) => {
     app.write(PAGE, [
       "{/* slot */}",
       `<button key="probe" id="probe" style={{ color: "#fff", ${probe}</button>`,
@@ -281,9 +281,7 @@ for (const [name, probe, from, to, property, cue] of [
     expect(await noneLeft(app)).toBe(0)
   })
 
-test("E80 what is changed beyond the limit of six turns together with the rest", async ({
-  app,
-}) => {
+test("what is changed beyond the limit of six turns together with the rest", async ({ app }) => {
   const items = `<ol key="crowd">{[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
     <li key={n} id={n === 9 ? "probe" : undefined} style={{ color: "#171717" }}>Item {n}</li>
   ))}</ol>`
@@ -305,7 +303,7 @@ test("E80 what is changed beyond the limit of six turns together with the rest",
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E81 what the page did before an edit is not shown as part of it", async ({ app }) => {
+test("what the page did before an edit is not shown as part of it", async ({ app }) => {
   await app.open("/live")
   await app.page.locator("#sized").evaluate((element) => element.remove())
   await app.page.waitForTimeout(1600)
@@ -315,7 +313,7 @@ test("E81 what the page did before an edit is not shown as part of it", async ({
   expect(samples.every((s) => !s.note.includes("removed"))).toBe(true)
 })
 
-test("E79 a bar without words is followed, whatever its tag", async ({ app }) => {
+test("a bar without words is followed, whatever its tag", async ({ app }) => {
   const bar = (color: string) =>
     `<i key="bar" style={{ display: "block", width: 200, height: 12, background: "${color}" }} />`
   app.write(PAGE, ["{/* slot */}", bar("#3c4048")])
@@ -331,7 +329,7 @@ test("E79 a bar without words is followed, whatever its tag", async ({ app }) =>
 
 const BADGE = `<my-badge key="badge" id="fresh" style={{ background: "#3c4048", color: "#ffffff" }}>New</my-badge>`
 
-test("E82 an element with a name of its own is followed like any other", async ({ app }) => {
+test("an element with a name of its own is followed like any other", async ({ app }) => {
   app.write(PAGE, ["{/* slot */}", BADGE])
   await rebuilt()
   await app.open("/live")
@@ -349,7 +347,7 @@ test("E82 an element with a name of its own is followed like any other", async (
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E83 the settings change the speed at once and are kept", async ({ app }) => {
+test("the settings change the speed at once and are kept", async ({ app }) => {
   await app.open("/live")
   const duration = async (from: string, to: string) => {
     await app.page.evaluate(() => (window.samples.length = 0))
@@ -377,7 +375,7 @@ test("E83 the settings change the speed at once and are kept", async ({ app }) =
   await expect(app.page.getByRole("radio", { name: "Slow" })).toBeHidden()
 })
 
-test("E84 added and removed elements come and go at once when that is chosen", async ({ app }) => {
+test("added and removed elements come and go at once when that is chosen", async ({ app }) => {
   await app.open("/live")
   await app.page.getByRole("button", { name: "Hotpaint settings" }).click()
   await app.page.getByRole("checkbox", { name: "Animate added and removed elements" }).uncheck()
@@ -395,7 +393,7 @@ test("E84 added and removed elements come and go at once when that is chosen", a
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E85 a list that is made anew with the same items gets no cue", async ({ app }) => {
+test("a list that is made anew with the same items gets no cue", async ({ app }) => {
   await app.open("/live")
   await app.page.locator("#gapped").evaluate((list) => (window.old = list))
   await app.rewrite(PAGE, ['<ul id="gapped"', '<ul key="anew" id="gapped"'])
@@ -415,7 +413,7 @@ function expectMoved(samples: Sample[], read: (sample: Sample) => number | undef
   expect(moved.leap).toBeLessThan(0.4)
 }
 
-test("E51 an edited element that is also pushed aside goes along with its cue", async ({ app }) => {
+test("an edited element that is also pushed aside goes along with its cue", async ({ app }) => {
   await app.open("/live")
   const samples = await write(app, SLOT, ['id="below">', `id="below" ${RED}>`])
   expect(Math.max(...samples.map((s) => s.outlines.length))).toBe(2)
@@ -426,7 +424,7 @@ test("E51 an edited element that is also pushed aside goes along with its cue", 
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E52 a box around an edited element makes room with it", async ({ app }) => {
+test("a box around an edited element makes room with it", async ({ app }) => {
   await app.open("/live")
   const samples = await write(app, SLOT, ['<p key="first">', `<p key="first" ${RED}>`])
   expect(Math.max(...samples.map((s) => s.outlines.length))).toBe(2)
@@ -439,7 +437,7 @@ test("E52 a box around an edited element makes room with it", async ({ app }) =>
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E53 a box grows with its content when several places in it changed", async ({ app }) => {
+test("a box grows with its content when several places in it changed", async ({ app }) => {
   await app.open("/live")
   const samples = await write(
     app,
@@ -452,7 +450,7 @@ test("E53 a box grows with its content when several places in it changed", async
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E54 an edit that replaces a waiting one keeps what both pushed aside", async ({ app }) => {
+test("an edit that replaces a waiting one keeps what both pushed aside", async ({ app }) => {
   await app.open("/live")
   const more = "take two lines in a narrow column. And then it goes on with a third line of words."
   const send = async (...replacement: [string, string]) => {
@@ -484,7 +482,7 @@ test("E54 an edit that replaces a waiting one keeps what both pushed aside", asy
   expect(await noneLeft(app)).toBe(0)
 })
 
-test("E55 painted items of a list without keys make room as whole boxes", async ({ app }) => {
+test("painted items of a list without keys make room as whole boxes", async ({ app }) => {
   const LIST = "app/list/page.tsx"
   const item = '<li style={{ background: "#dbeafe", padding: 8 }}>'
   app.write(LIST, ...Array.from({ length: 4 }, (): [string, string] => ["<li>", item]))
@@ -526,7 +524,7 @@ test("E55 painted items of a list without keys make room as whole boxes", async 
   expect(Math.min(...steps)).toBeGreaterThan(-1)
 })
 
-test("E59 an edit that lands while the page is being measured shows no new look early", async ({
+test("an edit that lands while the page is being measured shows no new look early", async ({
   app,
 }) => {
   await app.open("/live")

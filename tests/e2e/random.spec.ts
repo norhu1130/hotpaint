@@ -103,7 +103,7 @@ const ACTIONS = [
 ] as const
 
 for (let seed = first!; seed <= (last ?? first!); seed++)
-  test(`F1 no edit ends without a word, seed ${seed}`, async ({ app }, info) => {
+  test(`no edit ends without a word, seed ${seed}`, async ({ app }, info) => {
     test.skip(NEXT !== undefined, "moves between pages by the router of the newest Next.js")
     const { pick, between } = dice(seed)
     const { page } = app
@@ -196,7 +196,7 @@ for (let seed = first!; seed <= (last ?? first!); seed++)
     // Nor may one be called shown whose cue was never drawn.
     expect(report).not.toContain("a cue was dropped")
     const lost = told.filter(({ end }) => end === "lost").length
-    const note = page.getByRole("button", { name: /not located/ })
+    const note = page.getByRole("button", { name: /not found/ })
     if (lost === 0) await expect(note).toBeHidden()
-    else await expect(note).toHaveText(`${lost} ${lost === 1 ? "edit" : "edits"} not located ×`)
+    else await expect(note).toHaveText(`${lost} ${lost === 1 ? "edit" : "edits"} not found ×`)
   })

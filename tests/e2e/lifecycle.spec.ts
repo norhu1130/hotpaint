@@ -75,7 +75,7 @@ function addUserConfig() {
   writeFileSync(path("instrumentation-client.ts"), 'performance.mark("app-start")\n')
 }
 
-test("G2 setup is repeatable and removal restores a clean project", () => {
+test("setup is repeatable and removal restores a clean project", () => {
   const before = state()
   const dry = init("--dry-run").output
   expect(dry).toContain("Nothing was changed")
@@ -101,7 +101,7 @@ test("G2 setup is repeatable and removal restores a clean project", () => {
     expect(existsSync(path(folder)), folder).toBe(false)
 })
 
-test("G2 existing hooks, instrumentation and later work survive", () => {
+test("existing hooks, instrumentation and later work survive", () => {
   addUserConfig()
   const before = state()
   expect(init().status).toBe(0)
@@ -120,7 +120,7 @@ test("G2 existing hooks, instrumentation and later work survive", () => {
   expect(settings.hooks.PreToolUse).toHaveLength(1)
 })
 
-test("G2 another clone can be cleaned, checks its types without the package, and is told", async () => {
+test("another clone can be cleaned, checks its types without the package, and is told", async () => {
   mustRun(dir, "npm", ["exec", "--package", TARBALL, "--", "hotpaint", "init", "--from", TARBALL])
   // What is not in version control is missing there.
   rmSync(path(".hotpaint"), { recursive: true })
@@ -153,7 +153,7 @@ test("G2 another clone can be cleaned, checks its types without the package, and
   expect(remove().output).toContain("No Hotpaint setup found")
 })
 
-test("G2 fragments the user edited are kept and reported", () => {
+test("fragments the user edited are kept and reported", () => {
   expect(init().status).toBe(0)
   const edited = read("instrumentation-client.ts").replace("void import", "await import")
   writeFileSync(path("instrumentation-client.ts"), edited)
@@ -175,7 +175,7 @@ test("G2 fragments the user edited are kept and reported", () => {
   expect(existsSync(path("node_modules/hotpaint"))).toBe(false)
 })
 
-test("G2 files of other agents that cannot be merged are left alone", () => {
+test("files of other agents that cannot be merged are left alone", () => {
   mkdirSync(path(".codex"))
   mkdirSync(path(".github/workflows"), { recursive: true })
   writeFileSync(path(".github/workflows/ci.yml"), "on: push\n")
@@ -183,7 +183,7 @@ test("G2 files of other agents that cannot be merged are left alone", () => {
   const before = state()
   const result = init("--agents", "codex,copilot,cursor")
   expect(result.status).toBe(0)
-  expect(result.output).toContain("Codex edits stay unnamed")
+  expect(result.output).toContain("Edits by Codex will only get a plain outline")
   expect(state()[".codex/hooks.json"]).toBe(before[".codex/hooks.json"])
   expect(existsSync(path(".claude"))).toBe(false)
   expect(remove().status).toBe(0)
@@ -192,7 +192,7 @@ test("G2 files of other agents that cannot be merged are left alone", () => {
   expect(state()).toEqual(before)
 })
 
-test("G2 unsupported projects are refused before any write", () => {
+test("unsupported projects are refused before any write", () => {
   const original = read("package.json")
   for (const script of ["next dev & next dev -p 1", "cd web && next dev", "concurrently next"]) {
     writeFileSync(path("package.json"), original.replace('"next dev"', JSON.stringify(script)))
@@ -209,7 +209,7 @@ test("G2 unsupported projects are refused before any write", () => {
   expect(state()).toEqual(before)
 })
 
-test("G2 a failed install or write rolls everything back", () => {
+test("a failed install or write rolls everything back", () => {
   const before = state()
   const missing = run(dir, "npm", [
     "exec",
@@ -235,7 +235,7 @@ test("G2 a failed install or write rolls everything back", () => {
   expect(existsSync(path("node_modules/hotpaint"))).toBe(false)
 })
 
-test("G2 a dependency the user installed is not uninstalled", () => {
+test("a dependency the user installed is not uninstalled", () => {
   mustRun(dir, "npm", ["install", "-D", TARBALL])
   const before = state()
   expect(run(dir, "npm", ["exec", "--", "hotpaint", "init"]).status).toBe(0)
@@ -244,7 +244,7 @@ test("G2 a dependency the user installed is not uninstalled", () => {
   expect(existsSync(path("node_modules/hotpaint/dist/cli.cjs"))).toBe(true)
 })
 
-test("G2 npm run dev forwards flags, follows port fallback and shuts down cleanly", async ({
+test("npm run dev forwards flags, follows port fallback and shuts down cleanly", async ({
   page,
 }) => {
   expect(init().status).toBe(0)
@@ -283,7 +283,7 @@ test("G2 npm run dev forwards flags, follows port fallback and shuts down cleanl
   expect(existsSync(discoveryPath(dir))).toBe(false)
 })
 
-test("G2 a dev script that does more than start Next.js", async ({ page }) => {
+test("a dev script that does more than start Next.js", async ({ page }) => {
   const original = read("package.json")
   const own = `node -e 0 && NODE_OPTIONS='--no-warnings' next dev | cat`
   writeFileSync(path("package.json"), original.replace('"next dev"', JSON.stringify(own)))
@@ -305,7 +305,7 @@ test("G2 a dev script that does more than start Next.js", async ({ page }) => {
   expect(JSON.parse(read("package.json")).scripts.dev).toBe(own)
 })
 
-test("G2 a JavaScript project with src/app is supported", async ({ page }) => {
+test("a JavaScript project with src/app is supported", async ({ page }) => {
   mkdirSync(path("src"))
   renameSync(path("app"), path("src/app"))
   for (const file of readdirSync(path("src/app"), { recursive: true, encoding: "utf8" }))
@@ -341,7 +341,7 @@ test("G2 a JavaScript project with src/app is supported", async ({ page }) => {
   expect(state()).toEqual(before)
 })
 
-test("G3 production contains no trace of Hotpaint, before and after removal", async ({ page }) => {
+test("production contains no trace of Hotpaint, before and after removal", async ({ page }) => {
   expect(init().status).toBe(0)
   const check = async () => {
     mustRun(dir, "npm", ["run", "build"])
@@ -380,7 +380,7 @@ test("G3 production contains no trace of Hotpaint, before and after removal", as
   await check()
 })
 
-test("G2 init at a terminal asks which agents to connect and before any change", () => {
+test("init at a terminal asks which agents to connect and before any change", () => {
   mustRun(dir, "npm", ["install", "-D", TARBALL])
   const before = state()
   // A home folder with traces of Codex only, so that the suggestion is known.
@@ -426,13 +426,13 @@ test("G2 init at a terminal asks which agents to connect and before any change",
   ])
   expect(chosen.status, chosen.output).toBe(0)
   expect(chosen.output).toContain("+ .claude/settings.local.json")
-  expect(chosen.output).toMatch(/Connected agents: Claude\r?\n/)
+  expect(chosen.output).toMatch(/Hooks added for: Claude\r?\n/)
   expect(existsSync(path(".codex"))).toBe(false)
 
   // The second time only the others are offered, and none is ticked.
   const again = type([[agents, ENTER]])
   expect(again.status, again.output).toBe(0)
-  expect(again.output).toContain("Already connected: Claude")
+  expect(again.output).toContain("Already set up: Claude")
   expect(again.output).toContain("already set up")
   expect(remove().status).toBe(0)
   expect(state()).toEqual(before)
@@ -441,10 +441,10 @@ test("G2 init at a terminal asks which agents to connect and before any change",
   const unsized = type([], [0, 0])
   expect(unsized.status, unsized.output).toBe(0)
   expect(unsized.output).not.toContain(agents)
-  expect(unsized.output).toContain("Connected agents: Claude, Codex")
+  expect(unsized.output).toContain("Hooks added for: Claude, Codex")
 })
 
-test("G2 doctor finds what is broken and changes nothing", () => {
+test("doctor finds what is broken and changes nothing", () => {
   const doctor = () => run(dir, "npm", ["exec", "--package", TARBALL, "--", "hotpaint", "doctor"])
   const bare = doctor()
   expect(bare.status).toBe(1)
@@ -467,7 +467,7 @@ test("G2 doctor finds what is broken and changes nothing", () => {
   expect(state()).toEqual(before)
 })
 
-test("G2 help is there after a command too, and changes nothing", () => {
+test("help is there after a command too, and changes nothing", () => {
   const before = state()
   for (const args of [["--help"], ["init", "--help"], ["review", "-h"], ["run", "--help"]]) {
     const { status, output } = run(dir, "npm", [

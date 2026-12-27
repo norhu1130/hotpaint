@@ -47,10 +47,14 @@ async function main() {
   let connection: Connection | null = null
 
   const statusOf = (state: ConnectionState): Status =>
-    state === "connected" ? "Connected" : state === "reconnecting" ? "Reconnecting" : "DOM only"
+    state === "connected"
+      ? "Connected"
+      : state === "reconnecting"
+        ? "Reconnecting"
+        : "Not connected"
 
   const start = (resumed = false) => {
-    overlay.setStatus("DOM only")
+    overlay.setStatus("Not connected")
     const watcher = new Observer(player, {
       log: (line) => overlay.note(line),
       seen: (seq) => connection?.seen(seq),

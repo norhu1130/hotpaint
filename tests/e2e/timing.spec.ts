@@ -20,7 +20,7 @@ test("first cue latency over five runs", async ({ app }) => {
     await app.page.waitForTimeout(2500)
   }
   console.log("first cue latency (ms):", latencies.join(", "))
-  writeFileSync("evidence/first-cue.json", JSON.stringify(latencies))
+  writeFileSync("test-results/first-cue.json", JSON.stringify(latencies))
   for (const latency of latencies) expect(latency).toBeLessThan(500)
 })
 
@@ -50,7 +50,7 @@ test("frame times while 190 elements make room", async ({ app }) => {
   const cue = samples.slice(from - 1).filter((s, i) => i === 0 || s.tag || s.outline)
   const result = { idle: stats(idle), cue: stats(cue), frames: cue.length }
   console.log("frame times with 190 followers (ms):", JSON.stringify(result))
-  writeFileSync("evidence/many.json", JSON.stringify(result))
+  writeFileSync("test-results/many.json", JSON.stringify(result))
   expect(result.cue.p95).toBeLessThan(34)
   expect(result.cue.worst).toBeLessThan(100)
 })

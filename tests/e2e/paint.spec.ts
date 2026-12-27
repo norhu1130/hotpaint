@@ -47,7 +47,7 @@ for (const [name, selector, from, to] of [
   ["made of a gradient", "h2", "Letters made of color", "Letters full of color"],
   ["over a drawing", "h3", "Over a drawing", "Above a drawing"],
 ] as const)
-  test(`E73 words ${name} are typed, and nothing is painted over`, async ({ app }) => {
+  test(`words ${name} are typed, and nothing is painted over`, async ({ app }) => {
     await app.open("/paint")
     await app.page.evaluate(watch, selector)
     await app.edit(PAGE, from, to)
@@ -64,7 +64,7 @@ for (const [name, selector, from, to] of [
     await expect(app.page.locator(selector)).not.toHaveAttribute("style", /fill/)
   })
 
-test("E74 lines on a gradient fade from the old words to the new ones", async ({ app }) => {
+test("lines on a gradient fade from the old words to the new ones", async ({ app }) => {
   await app.open("/paint")
   await app.page.evaluate(watch, "#lines")
   await app.edit(PAGE, "A few words that need", "Other words which take")
@@ -76,7 +76,7 @@ test("E74 lines on a gradient fade from the old words to the new ones", async ({
   expect(words.at(-1)).toMatchObject({ hidden: false, masks: 0 })
 })
 
-test("E75 Escape brings hidden words back at once", async ({ app }) => {
+test("Escape brings hidden words back at once", async ({ app }) => {
   await app.open("/paint")
   await app.page.evaluate(watch, "h1")
   await app.edit(PAGE, "Words on a gradient", "Typed on a gradient")
@@ -87,7 +87,7 @@ test("E75 Escape brings hidden words back at once", async ({ app }) => {
     .toMatchObject({ hidden: false, masks: 0 })
 })
 
-test("E76 words that are translucent as a whole keep the plain outline", async ({ app }) => {
+test("words that are translucent as a whole keep the plain outline", async ({ app }) => {
   await app.open("/paint")
   await app.edit(PAGE, "Half there", "Hardly there")
   const samples = await app.playback()
@@ -99,7 +99,7 @@ for (const [id, line] of [
   ["centered", "A rather long line that makes the whole panel wide"],
   ["leading", "Another long line that makes this panel wide"],
 ] as const)
-  test(`E77 nothing sticks out of a ${id} panel that shrinks with its words`, async ({ app }) => {
+  test(`nothing sticks out of a ${id} panel that shrinks with its words`, async ({ app }) => {
     await app.open("/paint")
     await app.page.evaluate((id) => {
       window.panel = []

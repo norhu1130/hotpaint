@@ -51,7 +51,7 @@ async function load(tab: Tab, url: string): Promise<Loaded> {
     if (!errorText && !loaderId) await tab.send("Page.reload")
     // What Chrome says of an error status that comes without a page.
     if (errorText === "net::ERR_HTTP_RESPONSE_CODE_FAILURE")
-      return { problem: "answers with an error and without a page", path: "" }
+      return { problem: "returned an error instead of a page", path: "" }
     if (errorText) return { problem: `could not be opened: ${errorText}`, path: "" }
     await Promise.race([loaded, tab.gone])
   } finally {

@@ -23,7 +23,7 @@ function hook(app: App, agent: string, payload: object) {
   )
 }
 
-test("E63 the tag names the agent that made the edit", async ({ app }) => {
+test("the tag names the agent that made the edit", async ({ app }) => {
   await app.open("/live")
   const call = { tool_name: "replace", tool_input: { file_path: join(app.dir, PAGE) } }
   const before = await hook(app, "gemini", { hook_event_name: "BeforeTool", ...call })
@@ -36,7 +36,7 @@ test("E63 the tag names the agent that made the edit", async ({ app }) => {
   expect(samples.some((s) => s.marked === "Card title")).toBe(true)
 })
 
-test("E64 two agents at once each get their own name and color", async ({ app }) => {
+test("two agents at once each get their own name and color", async ({ app }) => {
   await app.open("/live")
   const colors = await app.page.evaluateHandle(() => {
     const seen = new Set<string>()
@@ -73,7 +73,7 @@ test("E64 two agents at once each get their own name and color", async ({ app })
   expect(await colors.evaluate((seen) => [...seen])).toEqual(["Codex #10A37F", "Claude #FF5C35"])
 })
 
-test("E65 an agent without hooks is named while it runs through hotpaint run", async ({ app }) => {
+test("an agent without hooks is named while it runs through hotpaint run", async ({ app }) => {
   await app.open("/live")
   // Remember the file, so that it is restored afterwards.
   app.write(PAGE)

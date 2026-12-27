@@ -61,7 +61,7 @@ for (const { name, title, config, page: file, build, keeps } of APPS)
       rmSync(dir, { recursive: true, force: true })
     })
 
-    test("S1 the page is rendered on the server, and an edit is typed at its place", async ({
+    test("the page is rendered on the server, and an edit is typed at its place", async ({
       page,
     }) => {
       const errors: string[] = []
@@ -91,7 +91,7 @@ for (const { name, title, config, page: file, build, keeps } of APPS)
       app.restore()
     })
 
-    test("S2 doctor, a production build and removal", async () => {
+    test("doctor, a production build and removal", async () => {
       const doctor = hotpaint("doctor")
       expect(doctor.output).toContain(`${config} loads Hotpaint`)
       expect(doctor.output).toContain(title)

@@ -35,7 +35,7 @@ export function findChrome(given = process.env.CHROME_PATH): string {
   }
   const found = installed().find((path) => existsSync(path))
   if (!found)
-    throw new UserError("Found no Chrome. Install it, or give the path of one with --browser.")
+    throw new UserError("Could not find Chrome. Install it, or set its path with --browser.")
   return found
 }
 

@@ -152,7 +152,7 @@ const NEW = shop({
   end: "<p>What about furniture?</p>",
 }).replaceAll("background:#223", "background:#075")
 
-test("R1 the animation begins with the old version and ends with the new one", async ({ page }) => {
+test("the animation begins with the old version and ends with the new one", async ({ page }) => {
   const { status, output, folder, report } = await compare({ "/": OLD }, { "/": NEW })
   expect(output).toContain("Report: hotpaint-review/index.html")
   expect(status).toBe(0)
@@ -173,7 +173,7 @@ test("R1 the animation begins with the old version and ends with the new one", a
   expect(last.share).toBeLessThan(0.002)
 })
 
-test("R1b a fill, a new link in a menu and a margin on one side", async ({ page }) => {
+test("a fill, a new link in a menu and a margin on one side", async ({ page }) => {
   const version = (fill: string, link: string, margin: string) => ({
     "/": `<style>body { margin: 40px; font: 16px sans-serif } li { display: inline-block; margin-right: 24px }</style>
       <ul style="padding:0"><li><a>Home</a></li>${link}<li><a>Prices</a></li></ul>
@@ -198,7 +198,7 @@ test("R1b a fill, a new link in a menu and a margin on one side", async ({ page 
     )
 })
 
-test("R2 a moved element, a new page, one that is gone and one that stays the same", async ({
+test("a moved element, a new page, one that is gone and one that stays the same", async ({
   page,
 }) => {
   const bar = (side: string) =>
@@ -224,7 +224,7 @@ test("R2 a moved element, a new page, one that is gone and one that stays the sa
   expect(readdirSync(folder)).not.toContain("4-changes.webp")
 })
 
-test("R3 changes further down are scrolled to", async () => {
+test("changes further down are scrolled to", async () => {
   const long = (end: string) =>
     `<h1>Top</h1><div style="height:3000px"></div><p>${end}</p><div style="height:900px"></div>`
   const { status, report } = await compare({ "/": long("Old end") }, { "/": long("New end") })
@@ -233,7 +233,7 @@ test("R3 changes further down are scrolled to", async () => {
   expect(report).toContain("1-changes.webp")
 })
 
-test("R4 what cannot be compared is said in a sentence", async () => {
+test("what cannot be compared is said in a sentence", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "hotpaint-plain-"))
   try {
     writeFileSync(join(cwd, "package.json"), "{}")
@@ -303,7 +303,7 @@ function ownTemp() {
   }
 }
 
-test("R5 a branch is compared with where it left main, and nothing stays behind", async () => {
+test("a branch is compared with where it left main, and nothing stays behind", async () => {
   const app = repository("review repository")
   const { env, leftovers } = ownTemp()
   expect((await review(app, [], env)).output).toContain("Nothing differs from main.")
@@ -326,7 +326,7 @@ test("R5 a branch is compared with where it left main, and nothing stays behind"
   expect(leftovers()).toEqual([])
 })
 
-test("R5b a review of a branch that is stopped takes back what it has started", async () => {
+test("a review of a branch that is stopped takes back what it has started", async () => {
   const app = repository("stopped repository")
   const { env, leftovers } = ownTemp()
   edit(app, "Lunch is ready", "Dinner is ready")
@@ -340,7 +340,7 @@ test("R5b a review of a branch that is stopped takes back what it has started", 
   expect(leftovers()).toEqual([])
 })
 
-test("R6 the GitHub Action installs the package and compares with the target branch", async () => {
+test("the GitHub Action installs the package and compares with the target branch", async () => {
   const app = repository("action repository")
   // What a checkout of a pull request has: the target only as a branch of the remote.
   git(app, "update-ref", "refs/remotes/origin/main", "main")
@@ -393,7 +393,7 @@ test("R6 the GitHub Action installs the package and compares with the target bra
     expect(failed.output).toBe("key=visual-2-apps-shop-1280x800\nstatus=1\n")
 })
 
-test("R7 it stops at once while a page is still loading", async () => {
+test("it stops at once while a page is still loading", async () => {
   const cwd = emptyFolder()
   let asked = false
   // The page itself is there. What it needs never comes, so it does not finish loading.
@@ -415,7 +415,7 @@ test("R7 it stops at once while a page is still loading", async () => {
   server.close()
 })
 
-test("R8 addresses with a path, a password, other letters or a part of the page", async () => {
+test("addresses with a path, a password, other letters or a part of the page", async () => {
   const cwd = emptyFolder()
   const login = `Basic ${Buffer.from("user:p@ss").toString("base64")}`
   const server = createServer((request, response) => {
@@ -446,7 +446,7 @@ test("R8 addresses with a path, a password, other letters or a part of the page"
   server.closeAllConnections()
   server.close()
   expect(refused.output).toContain("The old version answers with status 401.")
-  expect(refused.output).toContain("The new version answers with an error and without a page.")
+  expect(refused.output).toContain("The new version returned an error instead of a page.")
   expect(refused.status).toBe(1)
   expect(output).toContain("Report:")
   expect(status).toBe(0)
@@ -465,7 +465,7 @@ test("R8 addresses with a path, a password, other letters or a part of the page"
 /** Addresses at which nothing answers. */
 const NOWHERE = ["--before", "http://localhost:1", "--after", "http://localhost:1"]
 
-test("R9 it ends at once when the browser does not start", async () => {
+test("it ends at once when the browser does not start", async () => {
   const cwd = emptyFolder()
   const broken = join(cwd, "browser")
   writeFileSync(broken, "#!/bin/sh\nexit 1\n", { mode: 0o755 })
@@ -476,7 +476,7 @@ test("R9 it ends at once when the browser does not start", async () => {
   expect(Date.now() - since).toBeLessThan(10_000)
 })
 
-test("R10 it stops at once while the app gets ready", async () => {
+test("it stops at once while the app gets ready", async () => {
   const cwd = emptyFolder()
   // It takes the request and is busy with it, as when it compiles its first page.
   writeFileSync(join(cwd, "package.json"), "{}")

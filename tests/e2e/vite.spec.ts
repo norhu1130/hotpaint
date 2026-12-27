@@ -63,7 +63,7 @@ for (const { name, APP, css, keeps } of APPS)
       rmSync(dir, { recursive: true, force: true })
     })
 
-    test("V1 an edit of text is typed at its place and the state stays", async ({ page }) => {
+    test("an edit of text is typed at its place and the state stays", async ({ page }) => {
       const app = new App(dir, server, page)
       await app.open()
       await page.getByRole("button", { name: "Order" }).click()
@@ -78,7 +78,7 @@ for (const { name, APP, css, keeps } of APPS)
       app.restore()
     })
 
-    test("V2 a stylesheet, a size and a new item are shown", async ({ page }) => {
+    test("a stylesheet, a size and a new item are shown", async ({ page }) => {
       const app = new App(dir, server, page)
       await app.open()
       await app.edit(css, "background: #eeeeee", "background: #fde68a")
@@ -111,7 +111,7 @@ for (const { name, APP, css, keeps } of APPS)
       app.restore()
     })
 
-    test("V3 a new config restarts Vite and the bridge goes on", async ({ page }) => {
+    test("a new config restarts Vite and the bridge goes on", async ({ page }) => {
       const app = new App(dir, server, page)
       await app.open()
       const config = read("vite.config.ts")
@@ -136,7 +136,7 @@ for (const { name, APP, css, keeps } of APPS)
       await expect.poll(() => server.output().split("server restarted").length).toBeGreaterThan(2)
     })
 
-    test("V5 the config can be in another folder than the app", async ({ page }) => {
+    test("the config can be in another folder than the app", async ({ page }) => {
       await server.stop()
       const config = read("vite.config.ts")
       rmSync(join(dir, "vite.config.ts"))
@@ -155,7 +155,7 @@ for (const { name, APP, css, keeps } of APPS)
     })
 
     for (const passes of [false, true])
-      test(`V6 a backend serves the page${passes ? " and passes on the scripts of Vite" : ""}`, async ({
+      test(`a backend serves the page${passes ? " and passes on the scripts of Vite" : ""}`, async ({
         page,
       }) => {
         const vite = new URL(server.url).origin
@@ -202,7 +202,7 @@ for (const { name, APP, css, keeps } of APPS)
       })
 
     // Last, because Hotpaint is gone from the app afterwards.
-    test("V4 doctor, a production build and removal", async () => {
+    test("doctor, a production build and removal", async () => {
       const doctor = hotpaint("doctor")
       expect(doctor.output).toContain("vite.config.ts loads Hotpaint")
       expect(doctor.output).toContain(`Vite ${MAJOR}.`)
@@ -226,7 +226,7 @@ for (const { name, APP, css, keeps } of APPS)
       expect((await (await fetch(server.url)).text()).includes("hotpaint")).toBe(false)
     })
 
-    test("V7 a config that is a function, with a list by name", async ({ page }) => {
+    test("a config that is a function, with a list by name", async ({ page }) => {
       await server.stop()
       const plugins = /plugins: (\[.*\])/.exec(before.config!)![1]!
       const own = before

@@ -30,7 +30,7 @@ async function rest(app: App, from: number) {
   return (await app.samples()).slice(from)
 }
 
-test("E56 an edit behind a hidden tab can be played after the return", async ({ app }) => {
+test("an edit behind a hidden tab can be played after the return", async ({ app }) => {
   await app.open("/live")
   await expect(show(app)).toBeHidden()
   await app.turn("hidden")
@@ -52,7 +52,7 @@ test("E56 an edit behind a hidden tab can be played after the return", async ({ 
   expect(await app.page.evaluate(() => document.getAnimations().length)).toBe(0)
 })
 
-test("E57 edits on a page that nobody touches are offered again", async ({ app }) => {
+test("edits on a page that nobody touches are offered again", async ({ app }) => {
   const wait = await clockOf(app)
   await app.open("/live")
   await write(app, ["Sized box", "Seen box"])
@@ -96,7 +96,7 @@ test("E57 edits on a page that nobody touches are offered again", async ({ app }
   await expect(again(app)).toBeHidden()
 })
 
-test("E58 a missed edit is played where its element stands by now", async ({ app }) => {
+test("a missed edit is played where its element stands by now", async ({ app }) => {
   await app.open("/live")
   await app.turn("hidden")
   await write(app, ["A line below everything", "Words from behind the tab"])
@@ -119,7 +119,7 @@ test("E58 a missed edit is played where its element stands by now", async ({ app
   expect(Math.abs(outline.outline!.y + 3 - outline.live.below!.y)).toBeLessThan(2)
 })
 
-test("E60 an edit outside of the view is kept, and one in view is not", async ({ app }) => {
+test("an edit outside of the view is kept, and one in view is not", async ({ app }) => {
   await app.page.setViewportSize({ width: 1280, height: 220 })
   await app.open("/live")
   await write(app, ["Card title", "New title"])
@@ -139,7 +139,7 @@ test("E60 an edit outside of the view is kept, and one in view is not", async ({
   await expect(show(app)).toBeHidden()
 })
 
-test("E61 an edit of another page is offered on the way there", async ({ app }) => {
+test("an edit of another page is offered on the way there", async ({ app }) => {
   await app.open("/")
   await app.rewrite("app/server/page.tsx", ["has no client component", "was edited from afar"])
   // Longer than the page looks for a trace of the edit on it.
@@ -179,7 +179,7 @@ async function rewriteBehind(app: App, from: string, steps: string[], read: () =
   return rest(app, start)
 }
 
-test("E86 the texts between the first and the last are typed as well", async ({ app }) => {
+test("the texts between the first and the last are typed as well", async ({ app }) => {
   const words = async () => (await app.page.locator("#below").textContent())!.trim()
   const steps = ["First draft", "A better second draft", "Final words"]
   const samples = await rewriteBehind(app, "A line below everything", steps, words)
@@ -193,7 +193,7 @@ test("E86 the texts between the first and the last are typed as well", async ({ 
   expect(await app.page.evaluate(() => document.getAnimations().length)).toBe(0)
 })
 
-test("E87 the styles between the first and the last are shown as well", async ({ app }) => {
+test("the styles between the first and the last are shown as well", async ({ app }) => {
   const color = () =>
     app.page.locator("#card").evaluate((card) => {
       const [r, g, b] = getComputedStyle(card).backgroundColor.match(/\d+/g)!.map(Number)
@@ -239,7 +239,7 @@ async function styleElsewhere(app: App, seen: boolean, edit: () => Promise<void>
 }
 const STYLES = "app/styles/page.tsx"
 
-test("E88 a class edited on a page that was left is replayed there", async ({ app }) => {
+test("a class edited on a page that was left is replayed there", async ({ app }) => {
   const samples = await styleElsewhere(app, true, () =>
     app.rewrite(STYLES, ["bg-neutral-900", "bg-blue-600"]),
   )
@@ -247,7 +247,7 @@ test("E88 a class edited on a page that was left is replayed there", async ({ ap
   expect(samples.some((s) => s.tag?.startsWith("Claude"))).toBe(true)
 })
 
-test("E89 a stylesheet edited for a page that was left is replayed there", async ({ app }) => {
+test("a stylesheet edited for a page that was left is replayed there", async ({ app }) => {
   const samples = await styleElsewhere(app, true, () =>
     app.rewrite("app/styles/card.module.css", ["#171717", "#dc2626"]),
   )
@@ -256,7 +256,7 @@ test("E89 a stylesheet edited for a page that was left is replayed there", async
   expect(samples.some((s) => s.lineColor === "rgb(23, 23, 23)")).toBe(true)
 })
 
-test("E90 a class edited on a page that was never open is pointed out", async ({ app }) => {
+test("a class edited on a page that was never open is pointed out", async ({ app }) => {
   const samples = await styleElsewhere(app, false, () =>
     app.rewrite(STYLES, ["bg-neutral-900", "bg-blue-600"]),
   )
@@ -265,7 +265,7 @@ test("E90 a class edited on a page that was never open is pointed out", async ({
   expect(Math.abs(outline.outline!.y + 3 - button.y)).toBeLessThan(2)
 })
 
-test("E91 a page that an edit did not touch is not offered for it", async ({ app }) => {
+test("a page that an edit did not touch is not offered for it", async ({ app }) => {
   await leaveStyles(app)
   // The page that was left has these names as well, and had them before.
   await write(app, ['id="after"', 'id="after" className="mt-10 flex justify-start"'])
@@ -277,7 +277,7 @@ test("E91 a page that an edit did not touch is not offered for it", async ({ app
   await expect(show(app)).toBeHidden()
 })
 
-test("E92 a style of your own is not offered as one of an agent", async ({ app }) => {
+test("a style of your own is not offered as one of an agent", async ({ app }) => {
   await leaveStyles(app)
   // No hook tells of this one, so it is the developer's.
   app.write("app/styles/card.module.css", ["#171717", "#dc2626"])
@@ -304,7 +304,7 @@ for (const [name, before, after] of [
     (app: App) => app.page.setViewportSize({ width: 1280, height: 860 }),
   ],
 ] as const)
-  test(`E93 ${name} right at the switch loses no edit`, async ({ app }) => {
+  test(`${name} right at the switch loses no edit`, async ({ app }) => {
     await app.open()
     await before(app)
     await app.turn("hidden")
@@ -317,7 +317,7 @@ for (const [name, before, after] of [
     await expect(show(app)).toHaveText("Show 1 missed edit")
   })
 
-test("E94 an edit that is on its way when the tab is hidden is kept", async ({ app }) => {
+test("an edit that is on its way when the tab is hidden is kept", async ({ app }) => {
   await app.open("/live")
   await app.page.evaluate(() => {
     const look = () => {
@@ -340,7 +340,7 @@ test("E94 an edit that is on its way when the tab is hidden is kept", async ({ a
 })
 
 for (const first of ["nothing", "a resize"])
-  test(`E95 cues that are cut off by a hidden tab are offered again, after ${first}`, async ({
+  test(`cues that are cut off by a hidden tab are offered again, after ${first}`, async ({
     app,
   }) => {
     await app.open("/live")
@@ -360,7 +360,7 @@ for (const first of ["nothing", "a resize"])
   })
 
 for (const back of ["before", "after"] as const)
-  test(`E96 edits are kept when the connection breaks off and is back ${back} the return`, async ({
+  test(`edits are kept when the connection breaks off and is back ${back} the return`, async ({
     app,
   }) => {
     await breakable(app)
@@ -382,7 +382,7 @@ for (const back of ["before", "after"] as const)
     } else await expect.poll(async () => (await app.samples()).some((s) => s.tag)).toBe(true)
   })
 
-test("E97 a class that came with a full load is pointed out", async ({ app }) => {
+test("a class that came with a full load is pointed out", async ({ app }) => {
   await app.open("/styles")
   await app.turn("hidden")
   await app.rewrite(STYLES, ["bg-neutral-900", "bg-blue-600"])
@@ -391,7 +391,7 @@ test("E97 a class that came with a full load is pointed out", async ({ app }) =>
   await expect(show(app)).toHaveText("Show 1 missed edit")
 })
 
-test("E98 words next to other elements are found after a full load", async ({ app }) => {
+test("words next to other elements are found after a full load", async ({ app }) => {
   await app.open("/live")
   await app.turn("hidden")
   await write(app, ["plain end.", "a new end."])
@@ -400,7 +400,7 @@ test("E98 words next to other elements are found after a full load", async ({ ap
   await expect.poll(async () => (await app.samples()).some((s) => s.tag)).toBe(true)
 })
 
-test("E99 an edit whose agent is known only after the return is kept", async ({ app }) => {
+test("an edit whose agent is known only after the return is kept", async ({ app }) => {
   await app.open("/live")
   await app.turn("hidden")
   app.write("app/live/page.tsx")
@@ -414,7 +414,7 @@ test("E99 an edit whose agent is known only after the return is kept", async ({ 
   await expect(show(app)).toHaveText("Show 1 missed edit")
 })
 
-test("E100 an edit is kept when the page was left before it was measured", async ({ app }) => {
+test("an edit is kept when the page was left before it was measured", async ({ app }) => {
   await app.page.addInitScript(() => {
     new MutationObserver((_, observer) => {
       if (!document.querySelector("hotpaint-overlay")) return
@@ -439,24 +439,24 @@ test("E100 an edit is kept when the page was left before it was measured", async
     .toBe(true)
 })
 
-test("E101 a page that gave up on the bridge tries again on the return", async ({ app }) => {
+test("a page that gave up on the bridge tries again on the return", async ({ app }) => {
   await breakable(app)
   await app.open("/live")
   await app.turn("hidden")
   await app.page.evaluate(() => window.breakOff(true, true))
   await write(app, ["A line below everything", "Words from a long gap"])
-  await expect(app.chip).toHaveText("Hotpaint · DOM only", { timeout: 15_000 })
+  await expect(app.chip).toHaveText("Hotpaint · Not connected", { timeout: 15_000 })
   await app.page.evaluate(() => window.breakOff(false))
   await app.turn("visible")
   await expect(app.chip).toHaveText("Hotpaint · Connected")
   await expect.poll(async () => (await app.samples()).some((s) => s.tag)).toBe(true)
 })
 
-const lost = (app: App) => app.page.getByRole("button", { name: /not located/ })
+const lost = (app: App) => app.page.getByRole("button", { name: /not found/ })
 const goTo = (app: App, path: string) =>
   app.page.evaluate((path) => window.next!.router.push(path), path)
 
-test("E102 of two edits at once, the one of another page is offered there", async ({ app }) => {
+test("of two edits at once, the one of another page is offered there", async ({ app }) => {
   await app.open("/live")
   // The first is still waiting for the page when the second changes it.
   await app.rewrite(STYLES, ["bg-neutral-900", "bg-blue-600"])
@@ -467,9 +467,7 @@ test("E102 of two edits at once, the one of another page is offered there", asyn
   await expect(lost(app)).toBeHidden()
 })
 
-test("E103 an edit that came without a connection is found behind a hidden tab", async ({
-  app,
-}) => {
+test("an edit that came without a connection is found behind a hidden tab", async ({ app }) => {
   await breakable(app)
   await app.open("/live")
   await app.page.evaluate(() => window.breakOff(true))
@@ -484,16 +482,16 @@ test("E103 an edit that came without a connection is found behind a hidden tab",
   await expect.poll(async () => (await app.samples()).some((s) => s.tag)).toBe(true)
 })
 
-test("E104 an edit that cannot be found is counted until that is dismissed", async ({ app }) => {
+test("an edit that cannot be found is counted until that is dismissed", async ({ app }) => {
   await app.open("/live")
   await app.turn("hidden")
   // A color in a style attribute leaves no words to look for once the page is loaded anew.
   await write(app, ['background: "#dbeafe"', 'background: "#fecaca"'])
   await app.page.waitForTimeout(800)
   await app.page.reload()
-  await expect(lost(app)).toHaveText("1 edit not located ×")
+  await expect(lost(app)).toHaveText("1 edit not found ×")
   await app.page.reload()
-  await expect(lost(app)).toHaveText("1 edit not located ×")
+  await expect(lost(app)).toHaveText("1 edit not found ×")
   await lost(app).click()
   await expect(lost(app)).toBeHidden()
   await app.page.reload()
@@ -501,7 +499,7 @@ test("E104 an edit that cannot be found is counted until that is dismissed", asy
   await expect(lost(app)).toBeHidden()
 })
 
-test("E105 an edit of another page is not called lost", async ({ app }) => {
+test("an edit of another page is not called lost", async ({ app }) => {
   await app.open("/live")
   await app.rewrite("app/styles/card.module.css", ["#171717", "#dc2626"])
   await app.page.waitForTimeout(6000)
@@ -509,15 +507,15 @@ test("E105 an edit of another page is not called lost", async ({ app }) => {
   await expect(lost(app)).toBeHidden()
 })
 
-test("E107 a style out of view that no word leads to is counted as lost", async ({ app }) => {
+test("a style out of view that no word leads to is counted as lost", async ({ app }) => {
   await app.page.setViewportSize({ width: 1280, height: 120 })
   await app.open("/live")
   await write(app, ['background: "#f5f5f4"', 'background: "#fecaca"'])
-  await expect(lost(app)).toHaveText("1 edit not located ×")
+  await expect(lost(app)).toHaveText("1 edit not found ×")
 })
 
 for (const file of [PAGE, "app/styles/card.module.css"])
-  test(`E109 a style is missed also where the pointer is by now, ${file}`, async ({ app }) => {
+  test(`a style is missed also where the pointer is by now, ${file}`, async ({ app }) => {
     const [path, target, from, to] =
       file === PAGE
         ? ["/live", "#sized", "#dbeafe", "#fecaca"]
@@ -538,7 +536,7 @@ for (const file of [PAGE, "app/styles/card.module.css"])
     await expect(show(app)).toHaveText("Show 1 missed edit")
   })
 
-test("E106 an edit whose hook comes very late is still the one of the agent", async ({ app }) => {
+test("an edit whose hook comes very late is still the one of the agent", async ({ app }) => {
   await app.open("/live")
   // What follows an edit of an agent at once counts as the work of its formatter.
   await app.page.waitForTimeout(2500)
@@ -551,9 +549,7 @@ test("E106 an edit whose hook comes very late is still the one of the agent", as
   await expect.poll(async () => (await app.samples()).some((s) => s.tag)).toBe(true)
 })
 
-test("E110 an edit whose agent was named while the connection was gone is offered", async ({
-  app,
-}) => {
+test("an edit whose agent was named while the connection was gone is offered", async ({ app }) => {
   await breakable(app)
   await app.open("/live")
   await app.turn("hidden")
@@ -570,7 +566,7 @@ test("E110 an edit whose agent was named while the connection was gone is offere
   await expect.poll(async () => (await app.samples()).some((s) => s.tag)).toBe(true)
 })
 
-test("E111 none of many edits is dropped after a full load", async ({ app }) => {
+test("none of many edits is dropped after a full load", async ({ app }) => {
   await app.open("/live")
   await app.page.goto("about:blank")
   const texts = ["Card title", "Sized box", "A line that will go", "A line below everything"]
@@ -583,7 +579,7 @@ test("E111 none of many edits is dropped after a full load", async ({ app }) => 
   await expect(show(app)).toHaveText("Show 2 missed edits")
 })
 
-test("E112 what comes into view behind a hidden tab was there all along", async ({ app }) => {
+test("what comes into view behind a hidden tab was there all along", async ({ app }) => {
   await app.page.setViewportSize({ width: 1280, height: 330 })
   await app.open("/live")
   await app.turn("hidden")
@@ -595,9 +591,7 @@ test("E112 what comes into view behind a hidden tab was there all along", async 
   await expect.poll(returned).toContain("1 of 1 places")
 })
 
-test("E113 a late hook does not cost an edit that the page has not followed yet", async ({
-  app,
-}) => {
+test("a late hook does not cost an edit that the page has not followed yet", async ({ app }) => {
   await app.open("/live")
   const says = (words: string) =>
     expect
@@ -619,7 +613,7 @@ test("E113 a late hook does not cost an edit that the page has not followed yet"
   expect(samples.some((s) => s.tag?.startsWith("Claude"))).toBe(true)
 })
 
-test("E114 a change right before the tab is hidden is kept, however doubtful", async ({ app }) => {
+test("a change right before the tab is hidden is kept, however doubtful", async ({ app }) => {
   await app.open("/live")
   await app.page.waitForTimeout(2500)
   await app.page.mouse.click(1000, 500)
@@ -643,7 +637,7 @@ test("E114 a change right before the tab is hidden is kept, however doubtful", a
   await expect(show(app)).toBeVisible()
 })
 
-test("E62 missed edits outlive a reload", async ({ app }) => {
+test("missed edits outlive a reload", async ({ app }) => {
   await app.open("/live")
   await app.turn("hidden")
   await write(app, ["A line below everything", "Words from behind the tab"])
@@ -668,7 +662,7 @@ test("E62 missed edits outlive a reload", async ({ app }) => {
   await expect(show(app)).toBeHidden()
 })
 
-test("E66 the offer to play them again stays until it is dismissed", async ({ app }) => {
+test("the offer to play them again stays until it is dismissed", async ({ app }) => {
   const wait = await clockOf(app)
   await app.open("/live")
   await wait(130_000)
@@ -704,7 +698,7 @@ async function missThree(app: App) {
 }
 const OLD = ["Card title", "A line below everything", "After the panel"]
 
-test("E67 all missed edits can be played one after another", async ({ app }) => {
+test("all missed edits can be played one after another", async ({ app }) => {
   await missThree(app)
   const from = (await app.samples()).length
   await all(app).click()
@@ -728,7 +722,7 @@ test("E67 all missed edits can be played one after another", async ({ app }) => 
   expect(await app.page.evaluate(() => document.getAnimations().length)).toBe(0)
 })
 
-test("E68 Escape and the button stop, and the rest is kept", async ({ app }) => {
+test("Escape and the button stop, and the rest is kept", async ({ app }) => {
   await missThree(app)
   const stopped = async (left: string) => {
     await expect(show(app)).toHaveText(left)
@@ -751,7 +745,7 @@ test("E68 Escape and the button stop, and the rest is kept", async ({ app }) => 
   await stopped("Show 1 missed edit")
 })
 
-test("E69 an edit that lands while the user clicks is kept as missed", async ({ app }) => {
+test("an edit that lands while the user clicks is kept as missed", async ({ app }) => {
   await app.open("/live")
   const edit = write(app, ["A line below everything", "Edited during a click"])
   // On a busy computer the page follows late, so the clicks go on until it did, and a bit longer.
@@ -771,7 +765,7 @@ test("E69 an edit that lands while the user clicks is kept as missed", async ({ 
   expect((await rest(app, from)).some((s) => s.marked === "A line below everything")).toBe(true)
 })
 
-test("E70 a browser that a program controls shows the page as it is", async ({ app }) => {
+test("a browser that a program controls shows the page as it is", async ({ app }) => {
   await app.page.addInitScript(() => localStorage.removeItem("hotpaint:motion"))
   await app.page.goto(`${app.server.url}/live`)
   // Long enough for the client to connect, if it wrongly started.
@@ -783,7 +777,7 @@ test("E70 a browser that a program controls shows the page as it is", async ({ a
   await expect(app.page.locator("hotpaint-overlay")).toHaveCount(0)
 })
 
-test("E71 an edit of a translation file is shown like any other", async ({ app }) => {
+test("an edit of a translation file is shown like any other", async ({ app }) => {
   await app.open("/words")
   await app.edit("messages/en.json", "Words from a file", "New words in a file")
   const samples = await app.playback()

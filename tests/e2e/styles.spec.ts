@@ -214,7 +214,7 @@ const tagsOf = (samples: Sample[]) =>
 test.describe.configure({ mode: "parallel" })
 
 for (const [name, { app: view = "react", packages, files, steps }] of Object.entries(CASES))
-  test(`Y1 ${name}`, async ({ page }) => {
+  test(`${name}`, async ({ page }) => {
     test.setTimeout(180_000)
     const dir = join(WORK, `styles ${name}`)
     copyApp(join(REPO, `playground/vite-${view}`), dir)
@@ -311,7 +311,7 @@ const LOADERS = {
   "a header and words": `<header style={bar} /><nav>Menu</nav><p>Help</p><p>Loading…</p>`,
 }
 for (const [name, before] of Object.entries(LOADERS))
-  test(`Y2 an edit while the page shows ${name}`, async ({ page }) => {
+  test(`an edit while the page shows ${name}`, async ({ page }) => {
     const files = { "src/App.tsx": loadingApp(before, LOADED) }
     await running(`loading ${name}`, files, page, async (app) => {
       await expect(page.getByText("Export")).toHaveCount(0)
@@ -341,7 +341,7 @@ export default defineConfig({ plugins: [react(), slow] })
 `,
 }
 
-test("Y3 an app that needs six seconds for an edit", async ({ page }) => {
+test("an app that needs six seconds for an edit", async ({ page }) => {
   await running("slow", SLOW, page, async (app) => {
     await app.edit("src/App.tsx", "Open until three", "Open until four")
     await expect(page.getByText("Open until four")).toBeVisible({ timeout: 12_000 })
@@ -352,7 +352,7 @@ test("Y3 an app that needs six seconds for an edit", async ({ page }) => {
   })
 })
 
-test("Y18 a style that comes after six seconds is not dropped without a word", async ({ page }) => {
+test("a style that comes after six seconds is not dropped without a word", async ({ page }) => {
   const app = readFileSync(join(REPO, "playground/vite-react/src/App.tsx"), "utf8")
   const plain = '<p id="below">'
   const files = {
@@ -363,12 +363,12 @@ test("Y18 a style that comes after six seconds is not dropped without a word", a
     await app.edit("src/App.tsx", "#dbeafe", "#fecaca")
     const box = page.locator("#below")
     await expect(box).toHaveCSS("background-color", "rgb(254, 202, 202)", { timeout: 12_000 })
-    const note = page.getByRole("button", { name: /not located/ })
-    await expect(note).toHaveText("1 edit not located ×")
+    const note = page.getByRole("button", { name: /not found/ })
+    await expect(note).toHaveText("1 edit not found ×")
   })
 })
 
-test("Y19 the page follows an edit only after the connection is back", async ({ page }) => {
+test("the page follows an edit only after the connection is back", async ({ page }) => {
   await breakable({ page })
   await running("slow gap", SLOW, page, async (app) => {
     await page.evaluate(() => window.breakOff(true))
@@ -377,11 +377,11 @@ test("Y19 the page follows an edit only after the connection is back", async ({ 
     await expect(app.chip).toHaveText("Hotpaint · Connected")
     await expect(page.getByText("Open until four")).toBeVisible({ timeout: 12_000 })
     await expect.poll(async () => (await tagsNow(page)).join()).toContain("Claude")
-    await expect(page.getByRole("button", { name: /not located/ })).toBeHidden()
+    await expect(page.getByRole("button", { name: /not found/ })).toBeHidden()
   })
 })
 
-test("Y4 a template of a backend, next to the app", async ({ page }) => {
+test("a template of a backend, next to the app", async ({ page }) => {
   const template = "../templates/home.html"
   const files: Record<string, string> = {
     [template]:
@@ -441,7 +441,7 @@ export function App() {
 const LINES = Array.from({ length: 40 }, (_, i) => `<p>Line ${i}</p>`).join("")
 const offer = (page: Page) => page.getByRole("button", { name: /^Show \d+ missed/ })
 
-test("Y5 the first section of an app that is almost empty", async ({ page }) => {
+test("the first section of an app that is almost empty", async ({ page }) => {
   const files = { "src/App.tsx": appWith("<main><h1>Hello</h1>{/* here */}</main>") }
   await running("first section", files, page, async (app) => {
     const section = `<section className="card"><button>Order now</button></section>`
@@ -450,7 +450,7 @@ test("Y5 the first section of an app that is almost empty", async ({ page }) => 
   })
 })
 
-test("Y6 a long section in a box that scrolls inside of the window", async ({ page }) => {
+test("a long section in a box that scrolls inside of the window", async ({ page }) => {
   const shell = `<div style={{ height: "100vh", overflow: "hidden", display: "flex" }}>
     <nav><a href="#a">Home</a><a href="#b">Orders</a><a href="#c">Settings</a></nav>
     <div style={{ overflowY: "auto", flex: 1 }}><h1>Orders</h1><p>All of today</p>{/* here */}</div>
@@ -461,7 +461,7 @@ test("Y6 a long section in a box that scrolls inside of the window", async ({ pa
   })
 })
 
-test("Y7 after a reload, words that were there before the edit are not called new", async ({
+test("after a reload, words that were there before the edit are not called new", async ({
   page,
 }) => {
   const files = {
@@ -483,7 +483,7 @@ test("Y7 after a reload, words that were there before the edit are not called ne
   })
 })
 
-test("Y8 a new style out of view is not called an addition", async ({ page }) => {
+test("a new style out of view is not called an addition", async ({ page }) => {
   const body = `<h1>Top</h1>${LINES}${LINES}<h2 className="title">Far below</h2>`
   await running("below", { "src/App.tsx": appWith(body) }, page, async (app) => {
     await app.edit("src/App.tsx", 'className="title"', 'className="title card"')
@@ -497,7 +497,7 @@ test("Y8 a new style out of view is not called an addition", async ({ page }) =>
   })
 })
 
-test("Y9 a class that nobody uses yet does not bring the old look back", async ({ page }) => {
+test("a class that nobody uses yet does not bring the old look back", async ({ page }) => {
   const style = ".title { color: rgb(200, 0, 0); }\n.soup { padding: 12px; background: #eee; }\n"
   const body = `<h1 className="title">Lunch</h1><div className="soup">Soup</div><p>Bread</p>`
   const files = {
@@ -526,7 +526,7 @@ test("Y9 a class that nobody uses yet does not bring the old look back", async (
   })
 })
 
-test("Y10 two late edits that arrive together", async ({ page }) => {
+test("two late edits that arrive together", async ({ page }) => {
   const slow = `import { defineConfig } from "vite"
 import react from "@vitejs/plugin-react"
 const slow = {

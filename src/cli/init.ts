@@ -90,7 +90,7 @@ function plan(root: string, targets: Target[], manager: Manager) {
     const reason = connect(target, "agents")
     if (reason) {
       if (target.id === "claude") throw manual(reason, framework, say)
-      skipped.push(`${reason} ${titleOf(target)} edits stay unnamed.`)
+      skipped.push(`${reason} Edits by ${titleOf(target)} will only get a plain outline.`)
       continue
     }
     ready.push(target)
@@ -98,7 +98,7 @@ function plan(root: string, targets: Target[], manager: Manager) {
     const problem = top && connect(top, "above")
     if (problem)
       skipped.push(
-        `${problem} ${titleOf(target)} edits stay unnamed when it is started at the top of the repository.`,
+        `${problem} Edits by ${titleOf(target)} will only get a plain outline when it is started at the top of the repository.`,
       )
   }
   return { pkg, edits, manifest, script, ready, skipped, disabled: hooksDisabled(root) }
@@ -148,7 +148,7 @@ async function askForAgents(root: string, used: Target[]): Promise<Target[] | nu
     ["ready", "outdated"].includes(hookState(target, readText(join(root, target.file))))
   const connected = TARGETS.filter(isSetUp)
   const offered = TARGETS.filter((target) => !connected.includes(target))
-  if (connected.length > 0) console.log(`Already connected: ${connected.map(titleOf).join(", ")}`)
+  if (connected.length > 0) console.log(`Already set up: ${connected.map(titleOf).join(", ")}`)
   // On a second run, the ones that were left out before are not suggested again.
   const suggested = connected.length > 0 ? [] : used
   const chosen = offered.length > 0 ? await askAgents(offered, suggested) : []
@@ -305,7 +305,7 @@ export async function init(root: string, options: InitOptions): Promise<boolean>
   }
   apply(root, () => plan(root, targets, manager), manager, missing ? options.from : null)
 
-  console.log(`\nConnected agents: ${ready.map(titleOf).join(", ")}`)
+  console.log(`\nHooks added for: ${ready.map(titleOf).join(", ")}`)
   for (const line of [...skipped, ...ready.flatMap(({ note }) => note ?? [])])
     console.log(`- ${line}`)
   const start = planned.pkg.scripts?.dev ? `with \`${say.dev}\`` : "as usual"
@@ -313,10 +313,12 @@ export async function init(root: string, options: InitOptions): Promise<boolean>
   const folder = top ? relative(top, root) : ""
   const next = `Start your app ${start}${folder ? ` in ${folder}` : ""}.`
   console.log(`\n${green("Done.")} ${withCode(next)}`)
-  console.log(withCode(`If a cue does not show up, \`${say.hotpaint} doctor\` tells why.`))
+  console.log(
+    withCode(`If an edit does not show up, run \`${say.hotpaint} doctor\` to find out why.`),
+  )
   if (planned.disabled)
     console.log(
-      "Claude Code hooks are turned off in this project (disableAllHooks), so edits stay unnamed.",
+      "Claude Code hooks are turned off in this project (disableAllHooks), so its edits will only get a plain outline.",
     )
   return true
 }

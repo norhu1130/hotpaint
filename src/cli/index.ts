@@ -27,7 +27,7 @@ const HELP = `Hotpaint ${__HOTPAINT_VERSION__}
   hotpaint doctor                       Check the setup and the connection
   hotpaint remove                       Undo the setup
 
-  --yes, -y  Do not ask. Also the case in CI and without a terminal.
+  --yes, -y  Skip the questions. This is the default in CI and without a terminal.
   --verbose  With --dry-run: also print the contents of new hook files.
   --agents   ${TARGETS.map(({ id }) => id).join(", ")}
              or all. Defaults to Claude Code and the agents found on this computer.

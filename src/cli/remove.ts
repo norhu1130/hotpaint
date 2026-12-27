@@ -114,7 +114,7 @@ export async function remove(root: string): Promise<boolean> {
     const by = uninstallCommand(findManager(root))
     console.log(withCode(`The package is still installed. Remove it with \`${by}\`.`))
   }
-  console.log(green("Hotpaint is removed."))
+  console.log(green("Hotpaint has been removed."))
   return true
 }
 

@@ -27,7 +27,9 @@ export function summaryOf({ before, after, changes, same }: Review): string {
   if (!before) return "Only the new version can be shown"
   if (!after) return "Only the old version can be shown"
   if (changes.length > 0) return `${changes.length} ${changes.length === 1 ? "change" : "changes"}`
-  return same ? "No visible change" : "Looks different, but not in an element that is followed"
+  return same
+    ? "No visible change"
+    : "Looks different, but Hotpaint could not tell which element changed"
 }
 
 const CSS = `

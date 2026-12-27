@@ -3,7 +3,7 @@ import { Selection } from "./selection"
 import { SettingsPanel, type Settings } from "./settings"
 import type { Travel } from "./travel"
 
-export type Status = "Connected" | "DOM only" | "Paused" | "Reconnecting"
+export type Status = "Connected" | "Not connected" | "Paused" | "Reconnecting"
 
 const INSET = 16
 
@@ -78,7 +78,7 @@ const CSS = `
 .panel input { width: 14px; height: 14px; margin: 0; accent-color: #171717; cursor: pointer; }
 .dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid #77756E; }
 .chip[data-status="Connected"] .dot { background: #FF5C35; border-color: #FF5C35; }
-.chip[data-status="DOM only"] .dot { background: #77756E; }
+.chip[data-status="Not connected"] .dot { background: #77756E; }
 `
 
 export type MissedOffer = {
@@ -242,7 +242,7 @@ export class Overlay {
   /** Says that edits were not found, so that none is dropped without a word. */
   setLost(count: number, dismiss: () => void) {
     this.lost.hidden = count === 0
-    this.lost.textContent = `${count} ${count === 1 ? "edit" : "edits"} not located ×`
+    this.lost.textContent = `${count} ${count === 1 ? "edit" : "edits"} not found ×`
     this.lost.onclick = dismiss
     this.placeChip()
   }
